@@ -462,6 +462,22 @@ export class AccountAssetState {
      */
     receiverClaimProof(keys: AccountKeys, path: AccountLeafPathAndRoot, settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, asset_id: number, amount: any): ReceiverClaimProof;
     /**
+     * Generates the receiver's affirmation of a leg of an instant settlement.
+     *
+     * The amount is credited in the same transaction that creates the settlement, so there is no
+     * later claim. Bundle the proof into an `InstantSettlementProof` with
+     * `InstantSettlementProofBuilder`.
+     *
+     * # Arguments
+     * Same as `senderInstantAffirmProof`.
+     *
+     * # Errors
+     * * Throws an error if the leg cannot be decrypted as the receiver.
+     * * Throws an error if the asset ID or the provided amount doesn't match the leg.
+     * * Throws an error if proof generation fails.
+     */
+    receiverInstantAffirmProof(keys: AccountKeys, path: AccountLeafPathAndRoot, settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, asset_id: number, amount: any, submitter?: any | null): InstantReceiverAffirmationProof;
+    /**
      * Generates a zero-knowledge proof for the sender to affirm their participation in a settlement leg.
      *
      * As the sender in a confidential asset transfer, you must affirm the settlement leg
@@ -555,6 +571,31 @@ export class AccountAssetState {
      * ```
      */
     senderCounterUpdateProof(keys: AccountKeys, path: AccountLeafPathAndRoot, settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, asset_id: number, amount: any): SenderCounterUpdateProof;
+    /**
+     * Generates the sender's affirmation of a leg of an instant settlement.
+     *
+     * The leg settles in the same transaction that creates the settlement, so there is no later
+     * claim or revert. Bundle the proof into an `InstantSettlementProof` with
+     * `InstantSettlementProofBuilder`.
+     *
+     * # Arguments
+     * * `keys` - The account keys proving ownership of this account.
+     * * `path` - The curve tree path from the account leaf to the tree root.
+     * * `settlement_ref` - The settlement reference, from `SettlementProof.settlementRef()`.
+     * * `leg_id` - The leg ID within the settlement.
+     * * `leg_enc` - The encrypted settlement leg.
+     * * `asset_id` - The asset ID being transferred (must match the leg's asset).
+     * * `amount` - Optional amount to check against the leg. Pass `null` or `undefined` to skip.
+     * * `submitter` - Optional account ID of the signer that submits the proof inside an
+     *   `InstantSettlementProof`, as 32 bytes (hex string or `Uint8Array`, e.g.
+     *   `PolymeshSigner.accountIdBytes()`). Omit it for a standalone transaction.
+     *
+     * # Errors
+     * * Throws an error if the leg cannot be decrypted as the sender.
+     * * Throws an error if the asset ID or the provided amount doesn't match the leg.
+     * * Throws an error if proof generation fails.
+     */
+    senderInstantAffirmProof(keys: AccountKeys, path: AccountLeafPathAndRoot, settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, asset_id: number, amount: any, submitter?: any | null): InstantSenderAffirmationProof;
     /**
      * Generates a zero-knowledge proof for the sender to revert (cancel) their affirmation
      * of a settlement leg.
@@ -660,6 +701,18 @@ export class AccountKeys {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Checks that both secret keys are non-zero and match their public keys.
+     *
+     * # Errors
+     * * Throws an error naming the inconsistent key pair.
+     *
+     * # Example
+     * ```javascript
+     * keys.checkConsistency();
+     * ```
+     */
+    checkConsistency(): void;
+    /**
      * Clears the secret keys from memory by zeroing them out.
      *
      * The `AccountKeys` instance can't be used after calling this method.
@@ -716,6 +769,9 @@ export class AccountKeys {
      * * `accept` - Boolean indicating whether to accept (true) or reject (false) the leg.
      * * `asset_id` - The asset ID of the settlement leg.
      * * `amount` - The expected amount (can be null/undefined to skip check).
+     * * `submitter` - Optional account ID of the signer that submits the proof inside an
+     *   `InstantSettlementProof`, as 32 bytes (hex string or `Uint8Array`, e.g.
+     *   `PolymeshSigner.accountIdBytes()`). Omit it for a standalone transaction.
      *
      * # Returns
      * A `MediatorAffirmationProof` that can be submitted to the blockchain.
@@ -725,12 +781,12 @@ export class AccountKeys {
      * * Throws an error if asset ID or amount do not match.
      * * Throws an error if the account is not a mediator for the leg.
      */
-    mediatorAffirmationProof(settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, accept: boolean, asset_id: number, amount: any): MediatorAffirmationProof;
+    mediatorAffirmationProof(settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, accept: boolean, asset_id: number, amount: any, submitter?: any | null): MediatorAffirmationProof;
     /**
      * Creates new account keys from a hexadecimal seed string.
      *
      * # Arguments
-     * * `seed_hex` - A 32-byte hexadecimal string (64 hex characters), with or without "0x" prefix.
+     * * `seed_hex` - A 32-byte hexadecimal string (64 hex characters), with or without a "0x"/"0X" prefix.
      *
      * # Returns
      * A new `AccountKeys` object containing the generated secret keys.
@@ -2540,6 +2596,179 @@ export class FeeAccountLeafPathAndRoot {
 }
 
 /**
+ * Zero-knowledge proof that the receiver affirms a leg of an instant settlement.
+ *
+ * Generated by `AccountAssetState.receiverInstantAffirmProof()` and bundled into an `InstantSettlementProof`
+ * with `InstantSettlementProofBuilder`.
+ */
+export class InstantReceiverAffirmationProof {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Imports a proof from a SCALE-encoded byte array.
+     *
+     * # Errors
+     * * Throws an error if the bytes are not a valid SCALE-encoded proof.
+     */
+    static fromBytes(bytes: Uint8Array): InstantReceiverAffirmationProof;
+    /**
+     * Imports a proof from a hex string, with or without a "0x"/"0X" prefix.
+     *
+     * # Errors
+     * * Throws an error if the string is not valid hex or not a valid proof.
+     */
+    static fromHex(hex_str: string): InstantReceiverAffirmationProof;
+    /**
+     * Exports the proof as a SCALE-encoded byte array.
+     */
+    toBytes(): Uint8Array;
+    /**
+     * Exports the proof as a hex string without a "0x" prefix.
+     */
+    toHex(): string;
+}
+
+/**
+ * Zero-knowledge proof that the sender affirms a leg of an instant settlement.
+ *
+ * Generated by `AccountAssetState.senderInstantAffirmProof()` and bundled into an `InstantSettlementProof`
+ * with `InstantSettlementProofBuilder`.
+ */
+export class InstantSenderAffirmationProof {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Imports a proof from a SCALE-encoded byte array.
+     *
+     * # Errors
+     * * Throws an error if the bytes are not a valid SCALE-encoded proof.
+     */
+    static fromBytes(bytes: Uint8Array): InstantSenderAffirmationProof;
+    /**
+     * Imports a proof from a hex string, with or without a "0x"/"0X" prefix.
+     *
+     * # Errors
+     * * Throws an error if the string is not valid hex or not a valid proof.
+     */
+    static fromHex(hex_str: string): InstantSenderAffirmationProof;
+    /**
+     * Exports the proof as a SCALE-encoded byte array.
+     */
+    toBytes(): Uint8Array;
+    /**
+     * Exports the proof as a hex string without a "0x" prefix.
+     */
+    toHex(): string;
+}
+
+/**
+ * A settlement bundled with every leg's affirmations, for the `executeInstantSettlement`
+ * transaction. Built with `InstantSettlementProofBuilder`.
+ */
+export class InstantSettlementProof {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Imports a proof from a SCALE-encoded byte array.
+     *
+     * # Errors
+     * * Throws an error if the bytes are not a valid SCALE-encoded instant settlement proof.
+     */
+    static fromBytes(bytes: Uint8Array): InstantSettlementProof;
+    /**
+     * Imports a proof from a hex string, with or without a "0x"/"0X" prefix.
+     *
+     * # Errors
+     * * Throws an error if the string is not valid hex or not a valid proof.
+     */
+    static fromHex(hex_str: string): InstantSettlementProof;
+    /**
+     * Gets the number of legs.
+     */
+    legCount(): number;
+    /**
+     * Gets the settlement reference, as a "0x"-prefixed hex string.
+     */
+    settlementRef(): any;
+    /**
+     * Exports the proof as a SCALE-encoded byte array.
+     */
+    toBytes(): Uint8Array;
+    /**
+     * Exports the proof as a hex string without a "0x" prefix.
+     */
+    toHex(): string;
+}
+
+/**
+ * Bundles a `SettlementProof` with every leg's sender, receiver and mediator affirmations into
+ * an `InstantSettlementProof`, which creates and settles the settlement in one transaction.
+ *
+ * Legs are added in order, each with its own leg ID, and every mediator of a leg must accept.
+ * The chain verifies every proof in the bundle against the submitting signer's account, so the
+ * settlement and every affirmation are generated with the same `submitter`.
+ *
+ * # Example
+ * ```javascript
+ * const submitter = issuer.accountIdBytes();
+ * const settlement = settlementBuilder.build(submitter);
+ * const settlementRef = settlement.settlementRef();
+ * const legs = settlement.getEncryptedLegs();
+ * const sender = senderState.senderInstantAffirmProof(
+ *   senderKeys, senderPath, settlementRef, 0, legs.getLeg(0), assetId, amount, submitter);
+ * const receiver = receiverState.receiverInstantAffirmProof(
+ *   receiverKeys, receiverPath, settlementRef, 0, legs.getLeg(0), assetId, amount, submitter);
+ *
+ * const builder = new InstantSettlementProofBuilder(settlement);
+ * builder.addLeg(sender, receiver);
+ * builder.addMediatorAffirmation(0, mediatorKeys.mediatorAffirmationProof(
+ *   settlementRef, 0, legs.getLeg(0), true, assetId, amount, submitter));
+ * const proof = builder.build();
+ * await issuer.executeInstantSettlement(proof);
+ * ```
+ */
+export class InstantSettlementProofBuilder {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Adds the sender and receiver affirmations of the next leg, whose leg ID is the number of
+     * legs added so far.
+     *
+     * # Errors
+     * * Throws an error if every leg of the settlement is already added.
+     * * Throws an error if either proof is for a different leg.
+     */
+    addLeg(sender: InstantSenderAffirmationProof, receiver: InstantReceiverAffirmationProof): void;
+    /**
+     * Adds a mediator's affirmation to leg `leg_id`.
+     *
+     * # Errors
+     * * Throws an error if leg `leg_id` is not added yet.
+     * * Throws an error if the proof is for a different leg or rejects the leg.
+     * * Throws an error if the leg already has an affirmation from the same mediator.
+     */
+    addMediatorAffirmation(leg_id: number, proof: MediatorAffirmationProof): void;
+    /**
+     * Builds the `InstantSettlementProof`.
+     *
+     * # Errors
+     * * Throws an error if a leg of the settlement has no affirmations.
+     * * Throws an error if a leg with a hidden asset ID lacks an affirmation from one of its
+     *   mediators. A leg with a revealed asset ID takes its mediators from the asset, so the chain
+     *   checks that count.
+     * * Throws an error if a leg has more mediators than the chain allows.
+     */
+    build(): InstantSettlementProof;
+    /**
+     * Starts a bundle for `settlement`.
+     */
+    constructor(settlement: SettlementProof);
+}
+
+/**
  * Holds the information needed for a single transfer leg in a settlement.
  *
  * A leg represents a confidential transfer of a specific amount of an asset from one
@@ -2633,7 +2862,7 @@ export class MasterSeed {
      * Creates a new MasterSeed from a hexadecimal seed string.
      *
      * # Arguments
-     * * `seed` - A "0x"-prefixed hexadecimal string, or else a string whose raw bytes are used.
+     * * `seed` - A "0x"- or "0X"-prefixed hexadecimal string, or else a string whose raw bytes are used.
      *   Must decode to at least 32 bytes.
      *
      * # Returns
@@ -3267,6 +3496,11 @@ export class SettlementBuilder {
      * This consumes the builder and generates the zero-knowledge proof that can
      * be submitted to the blockchain to create the settlement.
      *
+     * # Arguments
+     * * `submitter` - Optional account ID of the signer that submits the proof inside an
+     *   `InstantSettlementProof`, as 32 bytes (hex string or `Uint8Array`, e.g.
+     *   `PolymeshSigner.accountIdBytes()`). Omit it for a standalone transaction.
+     *
      * # Returns
      * A `SettlementProof` ready to be submitted on-chain.
      *
@@ -3279,7 +3513,7 @@ export class SettlementBuilder {
      * const result = await signer.createSettlement(proof);
      * ```
      */
-    build(): SettlementProof;
+    build(submitter?: any | null): SettlementProof;
     /**
      * Creates a new settlement builder.
      *
@@ -3578,10 +3812,13 @@ export class SettlementLegEncrypted {
      *
      * # Returns
      * * `Some(SettlementLeg)` if decryption succeeded.
-     * * `None` if decryption failed (you are not a mediator/auditor for this asset).
+     * * `None` if the key is not a mediator/auditor key of the leg. When the asset ID is revealed,
+     *   only the amount identifies the key, so a leg whose amount is above `max_amount` is also `None`.
      *
      * # Errors
      * * Throws an error if `max_amount` is not a valid balance.
+     * * Throws an error if the key is a mediator/auditor key of the leg but the amount is above
+     *   `max_amount`.
      *
      * # Example
      * ```javascript
@@ -3894,6 +4131,13 @@ export class SettlementProof {
      * ```
      */
     getMemo(): any;
+    /**
+     * Gets the settlement reference, as a "0x"-prefixed hex string.
+     *
+     * Instant affirmations are generated before the settlement is on-chain, so they take the
+     * reference from here.
+     */
+    settlementRef(): any;
     /**
      * Serializes the settlement proof to a SCALE-encoded byte array.
      *
