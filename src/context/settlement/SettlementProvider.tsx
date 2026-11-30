@@ -121,8 +121,8 @@ export function SettlementProvider({ children }: { children: ReactNode }) {
    */
   const calculateRolesForLeg = useCallback(
     (params: {
-      senderEncryptionKey: string;
-      receiverEncryptionKey: string;
+      senderEncryptionKey?: string;
+      receiverEncryptionKey?: string;
       mediators: string[];
       auditors: string[];
       decryptedAs?: 'participant' | 'mediator' | 'auditor';

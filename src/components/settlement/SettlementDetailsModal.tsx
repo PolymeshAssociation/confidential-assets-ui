@@ -715,12 +715,18 @@ export function SettlementDetailsModal({
                                       </Badge>
                                     )}
                                   </Group>
-                                  <TruncatedKey
-                                    value={
-                                      decryptedLeg.details.senderEncryptionKey
-                                    }
-                                    showCopy
-                                  />
+                                  {decryptedLeg.details.senderEncryptionKey ? (
+                                    <TruncatedKey
+                                      value={
+                                        decryptedLeg.details.senderEncryptionKey
+                                      }
+                                      showCopy
+                                    />
+                                  ) : (
+                                    <Text size="sm" c="dimmed">
+                                      Hidden
+                                    </Text>
+                                  )}
                                 </Stack>
                               </Paper>
                             </Grid.Col>
@@ -739,12 +745,20 @@ export function SettlementDetailsModal({
                                       </Badge>
                                     )}
                                   </Group>
-                                  <TruncatedKey
-                                    value={
-                                      decryptedLeg.details.receiverEncryptionKey
-                                    }
-                                    showCopy
-                                  />
+                                  {decryptedLeg.details
+                                    .receiverEncryptionKey ? (
+                                    <TruncatedKey
+                                      value={
+                                        decryptedLeg.details
+                                          .receiverEncryptionKey
+                                      }
+                                      showCopy
+                                    />
+                                  ) : (
+                                    <Text size="sm" c="dimmed">
+                                      Hidden
+                                    </Text>
+                                  )}
                                 </Stack>
                               </Paper>
                             </Grid.Col>

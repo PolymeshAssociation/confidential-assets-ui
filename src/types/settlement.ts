@@ -43,8 +43,14 @@ export interface SettlementLegDetails {
   legId: number;
   assetId: string;
   amount: string;
-  senderEncryptionKey: string;
-  receiverEncryptionKey: string;
+  /**
+   * `undefined` when the leg hides the sender from the receiver decrypting it.
+   */
+  senderEncryptionKey?: string;
+  /**
+   * `undefined` when the leg hides the receiver from the sender decrypting it.
+   */
+  receiverEncryptionKey?: string;
   /**
    * Mediator account public keys for this leg (hex), from `confidentialAssets.legMediators`,
    * or the asset's current mediators when the chain has not recorded leg mediators.

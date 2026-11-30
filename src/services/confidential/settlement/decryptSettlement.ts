@@ -92,8 +92,11 @@ export async function decryptSettlement(
   }
 
   // Extract leg details
-  const senderEncryptionKey = decryptedLeg.sender.toJs() as string;
-  const receiverEncryptionKey = decryptedLeg.receiver.toJs() as string;
+  // A leg can hide the counterparty from its sender or receiver, so either key can be missing.
+  const senderEncryptionKey = decryptedLeg.sender?.toJs() as string | undefined;
+  const receiverEncryptionKey = decryptedLeg.receiver?.toJs() as
+    | string
+    | undefined;
   const assetId = decryptedLeg.assetId.toString();
 
   // `legMediators` is not always written (testnet v8.2.0 leaves it empty for a settlement

@@ -5408,8 +5408,10 @@ if (Symbol.dispose) SettlementBuilder.prototype[Symbol.dispose] = SettlementBuil
  * * `role` - The caller's role in the leg: `Sender`, `Receiver`, `Mediator` or `Auditor`
  * * `roleIndex` - The caller's key index for a `Mediator` or `Auditor` role (number), otherwise
  *   `undefined`
- * * `sender` - The sender's encryption public keys (`EncryptionPublicKey`)
- * * `receiver` - The receiver's encryption public keys (`EncryptionPublicKey`)
+ * * `sender` - The sender's encryption public key (`EncryptionPublicKey`), or `undefined` when the
+ *   leg hides it from the receiver decrypting it
+ * * `receiver` - The receiver's encryption public key (`EncryptionPublicKey`), or `undefined` when
+ *   the leg hides it from the sender decrypting it
  * * `assetId` - The asset identifier (number)
  * * `amount` - The transfer amount (number)
  *
@@ -5419,8 +5421,8 @@ if (Symbol.dispose) SettlementBuilder.prototype[Symbol.dispose] = SettlementBuil
  * if (leg) {
  *     console.log('Decrypted leg details:');
  *     console.log('Role:', leg.role);
- *     console.log('Sender:', leg.sender.toJson());
- *     console.log('Receiver:', leg.receiver.toJson());
+ *     console.log('Sender:', leg.sender?.toJson());
+ *     console.log('Receiver:', leg.receiver?.toJson());
  *     console.log('Asset ID:', leg.assetId);
  *     console.log('Amount:', leg.amount);
  * }
@@ -5478,11 +5480,11 @@ export class SettlementLeg {
         return ret >>> 0;
     }
     /**
-     * @returns {EncryptionPublicKey}
+     * @returns {EncryptionPublicKey | undefined}
      */
     get receiver() {
         const ret = wasm.__wbg_get_settlementleg_receiver(this.__wbg_ptr);
-        return EncryptionPublicKey.__wrap(ret);
+        return ret === 0 ? undefined : EncryptionPublicKey.__wrap(ret);
     }
     /**
      * The caller's key index for this leg when `role` is `Mediator` or `Auditor`, otherwise
@@ -5516,11 +5518,11 @@ export class SettlementLeg {
         }
     }
     /**
-     * @returns {EncryptionPublicKey}
+     * @returns {EncryptionPublicKey | undefined}
      */
     get sender() {
         const ret = wasm.__wbg_get_settlementleg_sender(this.__wbg_ptr);
-        return EncryptionPublicKey.__wrap(ret);
+        return ret === 0 ? undefined : EncryptionPublicKey.__wrap(ret);
     }
     /**
      * @param {bigint} arg0
@@ -5535,11 +5537,14 @@ export class SettlementLeg {
         wasm.__wbg_set_settlementleg_assetId(this.__wbg_ptr, arg0);
     }
     /**
-     * @param {EncryptionPublicKey} arg0
+     * @param {EncryptionPublicKey | null} [arg0]
      */
     set receiver(arg0) {
-        _assertClass(arg0, EncryptionPublicKey);
-        var ptr0 = arg0.__destroy_into_raw();
+        let ptr0 = 0;
+        if (!isLikeNone(arg0)) {
+            _assertClass(arg0, EncryptionPublicKey);
+            ptr0 = arg0.__destroy_into_raw();
+        }
         wasm.__wbg_set_settlementleg_receiver(this.__wbg_ptr, ptr0);
     }
     /**
@@ -5566,11 +5571,14 @@ export class SettlementLeg {
         wasm.__wbg_set_settlementleg_role(this.__wbg_ptr, ptr0, len0);
     }
     /**
-     * @param {EncryptionPublicKey} arg0
+     * @param {EncryptionPublicKey | null} [arg0]
      */
     set sender(arg0) {
-        _assertClass(arg0, EncryptionPublicKey);
-        var ptr0 = arg0.__destroy_into_raw();
+        let ptr0 = 0;
+        if (!isLikeNone(arg0)) {
+            _assertClass(arg0, EncryptionPublicKey);
+            ptr0 = arg0.__destroy_into_raw();
+        }
         wasm.__wbg_set_settlementleg_sender(this.__wbg_ptr, ptr0);
     }
 }

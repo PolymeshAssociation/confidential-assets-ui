@@ -3551,8 +3551,10 @@ export class SettlementBuilder {
  * * `role` - The caller's role in the leg: `Sender`, `Receiver`, `Mediator` or `Auditor`
  * * `roleIndex` - The caller's key index for a `Mediator` or `Auditor` role (number), otherwise
  *   `undefined`
- * * `sender` - The sender's encryption public keys (`EncryptionPublicKey`)
- * * `receiver` - The receiver's encryption public keys (`EncryptionPublicKey`)
+ * * `sender` - The sender's encryption public key (`EncryptionPublicKey`), or `undefined` when the
+ *   leg hides it from the receiver decrypting it
+ * * `receiver` - The receiver's encryption public key (`EncryptionPublicKey`), or `undefined` when
+ *   the leg hides it from the sender decrypting it
  * * `assetId` - The asset identifier (number)
  * * `amount` - The transfer amount (number)
  *
@@ -3562,8 +3564,8 @@ export class SettlementBuilder {
  * if (leg) {
  *     console.log('Decrypted leg details:');
  *     console.log('Role:', leg.role);
- *     console.log('Sender:', leg.sender.toJson());
- *     console.log('Receiver:', leg.receiver.toJson());
+ *     console.log('Sender:', leg.sender?.toJson());
+ *     console.log('Receiver:', leg.receiver?.toJson());
  *     console.log('Asset ID:', leg.assetId);
  *     console.log('Amount:', leg.amount);
  * }
@@ -3590,7 +3592,8 @@ export class SettlementLeg {
     [Symbol.dispose](): void;
     amount: bigint;
     assetId: number;
-    receiver: EncryptionPublicKey;
+    get receiver(): EncryptionPublicKey | undefined;
+    set receiver(value: EncryptionPublicKey | null | undefined);
     /**
      * The caller's key index for this leg when `role` is `Mediator` or `Auditor`, otherwise
      * `undefined`.
@@ -3616,7 +3619,8 @@ export class SettlementLeg {
      */
     set roleIndex(value: number | null | undefined);
     role: string;
-    sender: EncryptionPublicKey;
+    get sender(): EncryptionPublicKey | undefined;
+    set sender(value: EncryptionPublicKey | null | undefined);
 }
 
 /**
