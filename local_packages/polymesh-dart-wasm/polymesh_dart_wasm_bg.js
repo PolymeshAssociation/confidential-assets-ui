@@ -393,7 +393,7 @@ export class AccountAssetState {
      * Gets the current confidential balance for this account asset.
      *
      * # Returns
-     * The balance as a `bigint`.
+     * The balance as a number up to `Number.MAX_SAFE_INTEGER`, and as a `bigint` above it.
      *
      * # Example
      * ```javascript
@@ -638,6 +638,40 @@ export class AccountAssetState {
         return ReceiverClaimProof.__wrap(ret[0]);
     }
     /**
+     * Generates the receiver's affirmation of a leg of an instant settlement.
+     *
+     * The amount is credited in the same transaction that creates the settlement, so there is no
+     * later claim. Bundle the proof into an `InstantSettlementProof` with
+     * `InstantSettlementProofBuilder`.
+     *
+     * # Arguments
+     * Same as `senderInstantAffirmProof`.
+     *
+     * # Errors
+     * * Throws an error if the leg cannot be decrypted as the receiver.
+     * * Throws an error if the asset ID or the provided amount doesn't match the leg.
+     * * Throws an error if proof generation fails.
+     * @param {AccountKeys} keys
+     * @param {AccountLeafPathAndRoot} path
+     * @param {any} settlement_ref
+     * @param {number} leg_id
+     * @param {SettlementLegEncrypted} leg_enc
+     * @param {number} asset_id
+     * @param {any} amount
+     * @param {any | null} [submitter]
+     * @returns {InstantReceiverAffirmationProof}
+     */
+    receiverInstantAffirmProof(keys, path, settlement_ref, leg_id, leg_enc, asset_id, amount, submitter) {
+        _assertClass(keys, AccountKeys);
+        _assertClass(path, AccountLeafPathAndRoot);
+        _assertClass(leg_enc, SettlementLegEncrypted);
+        const ret = wasm.accountassetstate_receiverInstantAffirmProof(this.__wbg_ptr, keys.__wbg_ptr, path.__wbg_ptr, settlement_ref, leg_id, leg_enc.__wbg_ptr, asset_id, amount, isLikeNone(submitter) ? 0 : addToExternrefTable0(submitter));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return InstantReceiverAffirmationProof.__wrap(ret[0]);
+    }
+    /**
      * Generates a zero-knowledge proof for the sender to affirm their participation in a settlement leg.
      *
      * As the sender in a confidential asset transfer, you must affirm the settlement leg
@@ -764,6 +798,49 @@ export class AccountAssetState {
             throw takeFromExternrefTable0(ret[1]);
         }
         return SenderCounterUpdateProof.__wrap(ret[0]);
+    }
+    /**
+     * Generates the sender's affirmation of a leg of an instant settlement.
+     *
+     * The leg settles in the same transaction that creates the settlement, so there is no later
+     * claim or revert. Bundle the proof into an `InstantSettlementProof` with
+     * `InstantSettlementProofBuilder`.
+     *
+     * # Arguments
+     * * `keys` - The account keys proving ownership of this account.
+     * * `path` - The curve tree path from the account leaf to the tree root.
+     * * `settlement_ref` - The settlement reference, from `SettlementProof.settlementRef()`.
+     * * `leg_id` - The leg ID within the settlement.
+     * * `leg_enc` - The encrypted settlement leg.
+     * * `asset_id` - The asset ID being transferred (must match the leg's asset).
+     * * `amount` - Optional amount to check against the leg. Pass `null` or `undefined` to skip.
+     * * `submitter` - Optional account ID of the signer that submits the proof inside an
+     *   `InstantSettlementProof`, as 32 bytes (hex string or `Uint8Array`, e.g.
+     *   `PolymeshSigner.accountIdBytes()`). Omit it for a standalone transaction.
+     *
+     * # Errors
+     * * Throws an error if the leg cannot be decrypted as the sender.
+     * * Throws an error if the asset ID or the provided amount doesn't match the leg.
+     * * Throws an error if proof generation fails.
+     * @param {AccountKeys} keys
+     * @param {AccountLeafPathAndRoot} path
+     * @param {any} settlement_ref
+     * @param {number} leg_id
+     * @param {SettlementLegEncrypted} leg_enc
+     * @param {number} asset_id
+     * @param {any} amount
+     * @param {any | null} [submitter]
+     * @returns {InstantSenderAffirmationProof}
+     */
+    senderInstantAffirmProof(keys, path, settlement_ref, leg_id, leg_enc, asset_id, amount, submitter) {
+        _assertClass(keys, AccountKeys);
+        _assertClass(path, AccountLeafPathAndRoot);
+        _assertClass(leg_enc, SettlementLegEncrypted);
+        const ret = wasm.accountassetstate_senderInstantAffirmProof(this.__wbg_ptr, keys.__wbg_ptr, path.__wbg_ptr, settlement_ref, leg_id, leg_enc.__wbg_ptr, asset_id, amount, isLikeNone(submitter) ? 0 : addToExternrefTable0(submitter));
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return InstantSenderAffirmationProof.__wrap(ret[0]);
     }
     /**
      * Generates a zero-knowledge proof for the sender to revert (cancel) their affirmation
@@ -926,6 +1003,23 @@ export class AccountKeys {
         wasm.__wbg_accountkeys_free(ptr, 0);
     }
     /**
+     * Checks that both secret keys are non-zero and match their public keys.
+     *
+     * # Errors
+     * * Throws an error naming the inconsistent key pair.
+     *
+     * # Example
+     * ```javascript
+     * keys.checkConsistency();
+     * ```
+     */
+    checkConsistency() {
+        const ret = wasm.accountkeys_checkConsistency(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Clears the secret keys from memory by zeroing them out.
      *
      * The `AccountKeys` instance can't be used after calling this method.
@@ -999,6 +1093,9 @@ export class AccountKeys {
      * * `accept` - Boolean indicating whether to accept (true) or reject (false) the leg.
      * * `asset_id` - The asset ID of the settlement leg.
      * * `amount` - The expected amount (can be null/undefined to skip check).
+     * * `submitter` - Optional account ID of the signer that submits the proof inside an
+     *   `InstantSettlementProof`, as 32 bytes (hex string or `Uint8Array`, e.g.
+     *   `PolymeshSigner.accountIdBytes()`). Omit it for a standalone transaction.
      *
      * # Returns
      * A `MediatorAffirmationProof` that can be submitted to the blockchain.
@@ -1013,11 +1110,12 @@ export class AccountKeys {
      * @param {boolean} accept
      * @param {number} asset_id
      * @param {any} amount
+     * @param {any | null} [submitter]
      * @returns {MediatorAffirmationProof}
      */
-    mediatorAffirmationProof(settlement_ref, leg_id, leg_enc, accept, asset_id, amount) {
+    mediatorAffirmationProof(settlement_ref, leg_id, leg_enc, accept, asset_id, amount, submitter) {
         _assertClass(leg_enc, SettlementLegEncrypted);
-        const ret = wasm.accountkeys_mediatorAffirmationProof(this.__wbg_ptr, settlement_ref, leg_id, leg_enc.__wbg_ptr, accept, asset_id, amount);
+        const ret = wasm.accountkeys_mediatorAffirmationProof(this.__wbg_ptr, settlement_ref, leg_id, leg_enc.__wbg_ptr, accept, asset_id, amount, isLikeNone(submitter) ? 0 : addToExternrefTable0(submitter));
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -1027,7 +1125,7 @@ export class AccountKeys {
      * Creates new account keys from a hexadecimal seed string.
      *
      * # Arguments
-     * * `seed_hex` - A 32-byte hexadecimal string (64 hex characters), with or without "0x" prefix.
+     * * `seed_hex` - A 32-byte hexadecimal string (64 hex characters), with or without a "0x"/"0X" prefix.
      *
      * # Returns
      * A new `AccountKeys` object containing the generated secret keys.
@@ -2138,7 +2236,7 @@ export class AccountState {
      * Gets the confidential balance for this account.
      *
      * # Returns
-     * The balance as a `bigint`.
+     * The balance as a number up to `Number.MAX_SAFE_INTEGER`, and as a `bigint` above it.
      *
      * # Example
      * ```javascript
@@ -3128,34 +3226,38 @@ export class AssetState {
         return ret >>> 0;
     }
     /**
-     * Creates a new asset state from the chain's `confidentialAssets.keys(assetId)` value. `frozen` is `false`.
+     * Creates a new asset state from the chain's `confidentialAssets.keys(assetId)` and
+     * `confidentialAssets.assetFrozen(assetId)` values.
      *
      * # Arguments
      * * `asset_id` - The unique identifier for this confidential asset (as a number).
      * * `asset_keys` - Either the SCALE-encoded `AssetKeys` as a `Uint8Array` or hex string, or an object
      *   `{ encKeys, mediators }` where `encKeys` are the auditor and mediator encryption public keys
      *   and `mediators` are the mediator account public keys, each as a hex string.
+     * * `frozen` - Whether the asset is frozen. Defaults to `false`.
      *
      * # Returns
      * A new `AssetState` object.
      *
      * # Errors
-     * * Throws an error if any key cannot be decoded or is invalid.
+     * * Throws an error if any key cannot be decoded or is invalid, or the bytes have trailing data.
      *
      * # Examples
      * ```javascript
      * // From Polkadot.js chain data (recommended)
      * const assetKeys = await api.query.confidentialAssets.keys(assetId);
-     * const assetState = new AssetState(assetId, assetKeys.unwrap().toU8a());
+     * const frozen = await api.query.confidentialAssets.assetFrozen(assetId);
+     * const assetState = new AssetState(assetId, assetKeys.unwrap().toU8a(), frozen.isSome);
      *
      * // Use in settlement legs
      * const leg = new LegBuilder(senderKeys, receiverKeys, assetState, amount);
      * ```
      * @param {number} asset_id
      * @param {any} asset_keys
+     * @param {boolean | null} [frozen]
      */
-    constructor(asset_id, asset_keys) {
-        const ret = wasm.assetstate_new(asset_id, asset_keys);
+    constructor(asset_id, asset_keys, frozen) {
+        const ret = wasm.assetstate_new(asset_id, asset_keys, isLikeNone(frozen) ? 0xFFFFFF : frozen ? 1 : 0);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -3682,6 +3784,383 @@ export class FeeAccountLeafPathAndRoot {
 if (Symbol.dispose) FeeAccountLeafPathAndRoot.prototype[Symbol.dispose] = FeeAccountLeafPathAndRoot.prototype.free;
 
 /**
+ * Zero-knowledge proof that the receiver affirms a leg of an instant settlement.
+ *
+ * Generated by `AccountAssetState.receiverInstantAffirmProof()` and bundled into an `InstantSettlementProof`
+ * with `InstantSettlementProofBuilder`.
+ */
+export class InstantReceiverAffirmationProof {
+    static __wrap(ptr) {
+        const obj = Object.create(InstantReceiverAffirmationProof.prototype);
+        obj.__wbg_ptr = ptr;
+        InstantReceiverAffirmationProofFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        InstantReceiverAffirmationProofFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_instantreceiveraffirmationproof_free(ptr, 0);
+    }
+    /**
+     * Imports a proof from a SCALE-encoded byte array.
+     *
+     * # Errors
+     * * Throws an error if the bytes are not a valid SCALE-encoded proof.
+     * @param {Uint8Array} bytes
+     * @returns {InstantReceiverAffirmationProof}
+     */
+    static fromBytes(bytes) {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.instantreceiveraffirmationproof_fromBytes(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return InstantReceiverAffirmationProof.__wrap(ret[0]);
+    }
+    /**
+     * Imports a proof from a hex string, with or without a "0x"/"0X" prefix.
+     *
+     * # Errors
+     * * Throws an error if the string is not valid hex or not a valid proof.
+     * @param {string} hex_str
+     * @returns {InstantReceiverAffirmationProof}
+     */
+    static fromHex(hex_str) {
+        const ptr0 = passStringToWasm0(hex_str, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.instantreceiveraffirmationproof_fromHex(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return InstantReceiverAffirmationProof.__wrap(ret[0]);
+    }
+    /**
+     * Exports the proof as a SCALE-encoded byte array.
+     * @returns {Uint8Array}
+     */
+    toBytes() {
+        const ret = wasm.instantreceiveraffirmationproof_toBytes(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Exports the proof as a hex string without a "0x" prefix.
+     * @returns {string}
+     */
+    toHex() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.instantreceiveraffirmationproof_toHex(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) InstantReceiverAffirmationProof.prototype[Symbol.dispose] = InstantReceiverAffirmationProof.prototype.free;
+
+/**
+ * Zero-knowledge proof that the sender affirms a leg of an instant settlement.
+ *
+ * Generated by `AccountAssetState.senderInstantAffirmProof()` and bundled into an `InstantSettlementProof`
+ * with `InstantSettlementProofBuilder`.
+ */
+export class InstantSenderAffirmationProof {
+    static __wrap(ptr) {
+        const obj = Object.create(InstantSenderAffirmationProof.prototype);
+        obj.__wbg_ptr = ptr;
+        InstantSenderAffirmationProofFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        InstantSenderAffirmationProofFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_instantsenderaffirmationproof_free(ptr, 0);
+    }
+    /**
+     * Imports a proof from a SCALE-encoded byte array.
+     *
+     * # Errors
+     * * Throws an error if the bytes are not a valid SCALE-encoded proof.
+     * @param {Uint8Array} bytes
+     * @returns {InstantSenderAffirmationProof}
+     */
+    static fromBytes(bytes) {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.instantsenderaffirmationproof_fromBytes(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return InstantSenderAffirmationProof.__wrap(ret[0]);
+    }
+    /**
+     * Imports a proof from a hex string, with or without a "0x"/"0X" prefix.
+     *
+     * # Errors
+     * * Throws an error if the string is not valid hex or not a valid proof.
+     * @param {string} hex_str
+     * @returns {InstantSenderAffirmationProof}
+     */
+    static fromHex(hex_str) {
+        const ptr0 = passStringToWasm0(hex_str, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.instantsenderaffirmationproof_fromHex(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return InstantSenderAffirmationProof.__wrap(ret[0]);
+    }
+    /**
+     * Exports the proof as a SCALE-encoded byte array.
+     * @returns {Uint8Array}
+     */
+    toBytes() {
+        const ret = wasm.instantsenderaffirmationproof_toBytes(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Exports the proof as a hex string without a "0x" prefix.
+     * @returns {string}
+     */
+    toHex() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.instantsenderaffirmationproof_toHex(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) InstantSenderAffirmationProof.prototype[Symbol.dispose] = InstantSenderAffirmationProof.prototype.free;
+
+/**
+ * A settlement bundled with every leg's affirmations, for the `executeInstantSettlement`
+ * transaction. Built with `InstantSettlementProofBuilder`.
+ */
+export class InstantSettlementProof {
+    static __wrap(ptr) {
+        const obj = Object.create(InstantSettlementProof.prototype);
+        obj.__wbg_ptr = ptr;
+        InstantSettlementProofFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        InstantSettlementProofFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_instantsettlementproof_free(ptr, 0);
+    }
+    /**
+     * Imports a proof from a SCALE-encoded byte array.
+     *
+     * # Errors
+     * * Throws an error if the bytes are not a valid SCALE-encoded instant settlement proof.
+     * @param {Uint8Array} bytes
+     * @returns {InstantSettlementProof}
+     */
+    static fromBytes(bytes) {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.instantsettlementproof_fromBytes(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return InstantSettlementProof.__wrap(ret[0]);
+    }
+    /**
+     * Imports a proof from a hex string, with or without a "0x"/"0X" prefix.
+     *
+     * # Errors
+     * * Throws an error if the string is not valid hex or not a valid proof.
+     * @param {string} hex_str
+     * @returns {InstantSettlementProof}
+     */
+    static fromHex(hex_str) {
+        const ptr0 = passStringToWasm0(hex_str, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.instantsettlementproof_fromHex(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return InstantSettlementProof.__wrap(ret[0]);
+    }
+    /**
+     * Gets the number of legs.
+     * @returns {number}
+     */
+    legCount() {
+        const ret = wasm.instantsettlementproof_legCount(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Gets the settlement reference, as a "0x"-prefixed hex string.
+     * @returns {any}
+     */
+    settlementRef() {
+        const ret = wasm.instantsettlementproof_settlementRef(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Exports the proof as a SCALE-encoded byte array.
+     * @returns {Uint8Array}
+     */
+    toBytes() {
+        const ret = wasm.instantsettlementproof_toBytes(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Exports the proof as a hex string without a "0x" prefix.
+     * @returns {string}
+     */
+    toHex() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.instantsettlementproof_toHex(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) InstantSettlementProof.prototype[Symbol.dispose] = InstantSettlementProof.prototype.free;
+
+/**
+ * Bundles a `SettlementProof` with every leg's sender, receiver and mediator affirmations into
+ * an `InstantSettlementProof`, which creates and settles the settlement in one transaction.
+ *
+ * Legs are added in order, each with its own leg ID, and every mediator of a leg must accept.
+ * The chain verifies every proof in the bundle against the submitting signer's account, so the
+ * settlement and every affirmation are generated with the same `submitter`.
+ *
+ * # Example
+ * ```javascript
+ * const submitter = issuer.accountIdBytes();
+ * const settlement = settlementBuilder.build(submitter);
+ * const settlementRef = settlement.settlementRef();
+ * const legs = settlement.getEncryptedLegs();
+ * const sender = senderState.senderInstantAffirmProof(
+ *   senderKeys, senderPath, settlementRef, 0, legs.getLeg(0), assetId, amount, submitter);
+ * const receiver = receiverState.receiverInstantAffirmProof(
+ *   receiverKeys, receiverPath, settlementRef, 0, legs.getLeg(0), assetId, amount, submitter);
+ *
+ * const builder = new InstantSettlementProofBuilder(settlement);
+ * builder.addLeg(sender, receiver);
+ * builder.addMediatorAffirmation(0, mediatorKeys.mediatorAffirmationProof(
+ *   settlementRef, 0, legs.getLeg(0), true, assetId, amount, submitter));
+ * const proof = builder.build();
+ * await issuer.executeInstantSettlement(proof);
+ * ```
+ */
+export class InstantSettlementProofBuilder {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        InstantSettlementProofBuilderFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_instantsettlementproofbuilder_free(ptr, 0);
+    }
+    /**
+     * Adds the sender and receiver affirmations of the next leg, whose leg ID is the number of
+     * legs added so far.
+     *
+     * # Errors
+     * * Throws an error if every leg of the settlement is already added.
+     * * Throws an error if either proof is for a different leg.
+     * @param {InstantSenderAffirmationProof} sender
+     * @param {InstantReceiverAffirmationProof} receiver
+     */
+    addLeg(sender, receiver) {
+        _assertClass(sender, InstantSenderAffirmationProof);
+        _assertClass(receiver, InstantReceiverAffirmationProof);
+        const ret = wasm.instantsettlementproofbuilder_addLeg(this.__wbg_ptr, sender.__wbg_ptr, receiver.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Adds a mediator's affirmation to leg `leg_id`.
+     *
+     * # Errors
+     * * Throws an error if leg `leg_id` is not added yet.
+     * * Throws an error if the proof is for a different leg or rejects the leg.
+     * * Throws an error if the leg already has an affirmation from the same mediator.
+     * @param {number} leg_id
+     * @param {MediatorAffirmationProof} proof
+     */
+    addMediatorAffirmation(leg_id, proof) {
+        _assertClass(proof, MediatorAffirmationProof);
+        const ret = wasm.instantsettlementproofbuilder_addMediatorAffirmation(this.__wbg_ptr, leg_id, proof.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * Builds the `InstantSettlementProof`.
+     *
+     * # Errors
+     * * Throws an error if a leg of the settlement has no affirmations.
+     * * Throws an error if a leg with a hidden asset ID lacks an affirmation from one of its
+     *   mediators. A leg with a revealed asset ID takes its mediators from the asset, so the chain
+     *   checks that count.
+     * * Throws an error if a leg has more mediators than the chain allows.
+     * @returns {InstantSettlementProof}
+     */
+    build() {
+        const ret = wasm.instantsettlementproofbuilder_build(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return InstantSettlementProof.__wrap(ret[0]);
+    }
+    /**
+     * Starts a bundle for `settlement`.
+     * @param {SettlementProof} settlement
+     */
+    constructor(settlement) {
+        _assertClass(settlement, SettlementProof);
+        const ret = wasm.instantsettlementproofbuilder_new(settlement.__wbg_ptr);
+        this.__wbg_ptr = ret;
+        InstantSettlementProofBuilderFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+}
+if (Symbol.dispose) InstantSettlementProofBuilder.prototype[Symbol.dispose] = InstantSettlementProofBuilder.prototype.free;
+
+/**
  * Holds the information needed for a single transfer leg in a settlement.
  *
  * A leg represents a confidential transfer of a specific amount of an asset from one
@@ -3874,7 +4353,7 @@ export class MasterSeed {
      * Creates a new MasterSeed from a hexadecimal seed string.
      *
      * # Arguments
-     * * `seed` - A "0x"-prefixed hexadecimal string, or else a string whose raw bytes are used.
+     * * `seed` - A "0x"- or "0X"-prefixed hexadecimal string, or else a string whose raw bytes are used.
      *   Must decode to at least 32 bytes.
      *
      * # Returns
@@ -4852,6 +5331,11 @@ export class SettlementBuilder {
      * This consumes the builder and generates the zero-knowledge proof that can
      * be submitted to the blockchain to create the settlement.
      *
+     * # Arguments
+     * * `submitter` - Optional account ID of the signer that submits the proof inside an
+     *   `InstantSettlementProof`, as 32 bytes (hex string or `Uint8Array`, e.g.
+     *   `PolymeshSigner.accountIdBytes()`). Omit it for a standalone transaction.
+     *
      * # Returns
      * A `SettlementProof` ready to be submitted on-chain.
      *
@@ -4863,11 +5347,12 @@ export class SettlementBuilder {
      * const proof = builder.build();
      * const result = await signer.createSettlement(proof);
      * ```
+     * @param {any | null} [submitter]
      * @returns {SettlementProof}
      */
-    build() {
+    build(submitter) {
         const ptr = this.__destroy_into_raw();
-        const ret = wasm.settlementbuilder_build(ptr);
+        const ret = wasm.settlementbuilder_build(ptr, isLikeNone(submitter) ? 0 : addToExternrefTable0(submitter));
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
@@ -4920,8 +5405,13 @@ if (Symbol.dispose) SettlementBuilder.prototype[Symbol.dispose] = SettlementBuil
  * The fields are accessible as properties in JavaScript.
  *
  * # Properties
- * * `sender` - The sender's encryption public keys (`EncryptionPublicKey`)
- * * `receiver` - The receiver's encryption public keys (`EncryptionPublicKey`)
+ * * `role` - The caller's role in the leg: `Sender`, `Receiver`, `Mediator` or `Auditor`
+ * * `roleIndex` - The caller's key index for a `Mediator` or `Auditor` role (number), otherwise
+ *   `undefined`
+ * * `sender` - The sender's encryption public key (`EncryptionPublicKey`), or `undefined` when the
+ *   leg hides it from the receiver decrypting it
+ * * `receiver` - The receiver's encryption public key (`EncryptionPublicKey`), or `undefined` when
+ *   the leg hides it from the sender decrypting it
  * * `assetId` - The asset identifier (number)
  * * `amount` - The transfer amount (number)
  *
@@ -4931,10 +5421,17 @@ if (Symbol.dispose) SettlementBuilder.prototype[Symbol.dispose] = SettlementBuil
  * if (leg) {
  *     console.log('Decrypted leg details:');
  *     console.log('Role:', leg.role);
- *     console.log('Sender:', leg.sender.toJson());
- *     console.log('Receiver:', leg.receiver.toJson());
+ *     console.log('Sender:', leg.sender?.toJson());
+ *     console.log('Receiver:', leg.receiver?.toJson());
  *     console.log('Asset ID:', leg.assetId);
  *     console.log('Amount:', leg.amount);
+ * }
+ *
+ * // As a mediator, `roleIndex` is the index the chain records the affirmation under.
+ * const mediated = encryptedLeg.tryDecryptAsMediatorOrAuditor(encKeys, null, accountPublicKey);
+ * if (mediated?.role === 'Mediator') {
+ *     const status = await api.query.confidentialAssets.legAffirmationStatus(
+ *         settlementRef, legId, { Mediator: mediated.roleIndex });
  * }
  * ```
  */
@@ -4950,6 +5447,7 @@ export class SettlementLeg {
             amount: this.amount,
             assetId: this.assetId,
             receiver: this.receiver,
+            roleIndex: this.roleIndex,
             role: this.role,
             sender: this.sender,
         };
@@ -4982,11 +5480,27 @@ export class SettlementLeg {
         return ret >>> 0;
     }
     /**
-     * @returns {EncryptionPublicKey}
+     * @returns {EncryptionPublicKey | undefined}
      */
     get receiver() {
         const ret = wasm.__wbg_get_settlementleg_receiver(this.__wbg_ptr);
-        return EncryptionPublicKey.__wrap(ret);
+        return ret === 0 ? undefined : EncryptionPublicKey.__wrap(ret);
+    }
+    /**
+     * The caller's key index for this leg when `role` is `Mediator` or `Auditor`, otherwise
+     * `undefined`.
+     *
+     * For a mediator this is the index the chain records the mediator's affirmation under
+     * (`legAffirmationStatus(settlementRef, legId, Mediator(roleIndex))`), and the index
+     * `mediatorAffirmationProof` affirms with. It is the mediator's position in the leg's own
+     * mediator list, fixed when the settlement is created, so it does not change if the asset's
+     * mediators are updated later. For an auditor it is the index of the encryption key the
+     * leg was decrypted with.
+     * @returns {number | undefined}
+     */
+    get roleIndex() {
+        const ret = wasm.__wbg_get_settlementleg_roleIndex(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret;
     }
     /**
      * @returns {string}
@@ -5004,11 +5518,11 @@ export class SettlementLeg {
         }
     }
     /**
-     * @returns {EncryptionPublicKey}
+     * @returns {EncryptionPublicKey | undefined}
      */
     get sender() {
         const ret = wasm.__wbg_get_settlementleg_sender(this.__wbg_ptr);
-        return EncryptionPublicKey.__wrap(ret);
+        return ret === 0 ? undefined : EncryptionPublicKey.__wrap(ret);
     }
     /**
      * @param {bigint} arg0
@@ -5023,12 +5537,30 @@ export class SettlementLeg {
         wasm.__wbg_set_settlementleg_assetId(this.__wbg_ptr, arg0);
     }
     /**
-     * @param {EncryptionPublicKey} arg0
+     * @param {EncryptionPublicKey | null} [arg0]
      */
     set receiver(arg0) {
-        _assertClass(arg0, EncryptionPublicKey);
-        var ptr0 = arg0.__destroy_into_raw();
+        let ptr0 = 0;
+        if (!isLikeNone(arg0)) {
+            _assertClass(arg0, EncryptionPublicKey);
+            ptr0 = arg0.__destroy_into_raw();
+        }
         wasm.__wbg_set_settlementleg_receiver(this.__wbg_ptr, ptr0);
+    }
+    /**
+     * The caller's key index for this leg when `role` is `Mediator` or `Auditor`, otherwise
+     * `undefined`.
+     *
+     * For a mediator this is the index the chain records the mediator's affirmation under
+     * (`legAffirmationStatus(settlementRef, legId, Mediator(roleIndex))`), and the index
+     * `mediatorAffirmationProof` affirms with. It is the mediator's position in the leg's own
+     * mediator list, fixed when the settlement is created, so it does not change if the asset's
+     * mediators are updated later. For an auditor it is the index of the encryption key the
+     * leg was decrypted with.
+     * @param {number | null} [arg0]
+     */
+    set roleIndex(arg0) {
+        wasm.__wbg_set_settlementleg_roleIndex(this.__wbg_ptr, isLikeNone(arg0) ? 0xFFFFFF : arg0);
     }
     /**
      * @param {string} arg0
@@ -5039,11 +5571,14 @@ export class SettlementLeg {
         wasm.__wbg_set_settlementleg_role(this.__wbg_ptr, ptr0, len0);
     }
     /**
-     * @param {EncryptionPublicKey} arg0
+     * @param {EncryptionPublicKey | null} [arg0]
      */
     set sender(arg0) {
-        _assertClass(arg0, EncryptionPublicKey);
-        var ptr0 = arg0.__destroy_into_raw();
+        let ptr0 = 0;
+        if (!isLikeNone(arg0)) {
+            _assertClass(arg0, EncryptionPublicKey);
+            ptr0 = arg0.__destroy_into_raw();
+        }
         wasm.__wbg_set_settlementleg_sender(this.__wbg_ptr, ptr0);
     }
 }
@@ -5192,6 +5727,47 @@ export class SettlementLegEncrypted {
         return SettlementLegEncrypted.__wrap(ret[0]);
     }
     /**
+     * Returns the mediator index of `affirmation_key` in this leg, without decrypting the leg.
+     *
+     * Each mediator entry of the leg is checked with `encryption_key` for an encryption of
+     * `affirmation_key`. This works for any account, including a sender or receiver that also
+     * mediates the leg, for which `tryDecrypt` reports only the participant role.
+     *
+     * # Arguments
+     * * `encryption_key` - The encryption key pair of the account.
+     * * `affirmation_key` - The account public key of the account.
+     *
+     * # Returns
+     * The index the chain records the mediator's affirmation under
+     * (`legAffirmationStatus(settlementRef, legId, Mediator(index))`), or `undefined` when the
+     * account is not a mediator of the leg.
+     *
+     * # Errors
+     * * Throws an error if the leg or `affirmation_key` cannot be decoded.
+     *
+     * # Example
+     * ```javascript
+     * const index = encryptedLeg.mediatorIndex(
+     *     accountKeys.encryptionKeyPair(), accountKeys.publicKeys().accountPublicKey());
+     * if (index !== undefined) {
+     *     const status = await api.query.confidentialAssets.legAffirmationStatus(
+     *         settlementRef, legId, { Mediator: index });
+     * }
+     * ```
+     * @param {EncryptionKeyPair} encryption_key
+     * @param {AccountPublicKey} affirmation_key
+     * @returns {number | undefined}
+     */
+    mediatorIndex(encryption_key, affirmation_key) {
+        _assertClass(encryption_key, EncryptionKeyPair);
+        _assertClass(affirmation_key, AccountPublicKey);
+        const ret = wasm.settlementlegencrypted_mediatorIndex(this.__wbg_ptr, encryption_key.__wbg_ptr, affirmation_key.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] === 0xFFFFFF ? undefined : ret[0];
+    }
+    /**
      * Serializes the encrypted leg to a SCALE-encoded byte array.
      *
      * # Returns
@@ -5243,7 +5819,10 @@ export class SettlementLegEncrypted {
      *
      * # Returns
      * * `Some(SettlementLeg)` if decryption succeeded (you are the sender or receiver).
-     * * `None` if decryption failed (you are not involved in this leg).
+     * * `None` if you are not the sender or receiver of this leg.
+     *
+     * # Errors
+     * * Throws an error if the leg is malformed or fails to decrypt for your role.
      *
      * # Example
      * ```javascript
@@ -5282,10 +5861,15 @@ export class SettlementLegEncrypted {
      *
      * # Returns
      * * `Some(SettlementLeg)` if decryption succeeded.
-     * * `None` if decryption failed (you are not a mediator/auditor for this asset).
+     * * `None` if the key is not a mediator/auditor key of the leg. When the asset ID is revealed,
+     *   only the amount identifies the key, so a leg whose amount is above `max_amount` is also `None`.
      *
      * # Errors
      * * Throws an error if `max_amount` is not a valid balance.
+     * * Throws an error if the key is a mediator/auditor key of the leg but the amount is above
+     *   `max_amount`.
+     * * Throws an error if `affirmation_key` matches a mediator of the leg but the asset ID is
+     *   above `max_asset_id`.
      *
      * # Example
      * ```javascript
@@ -5537,6 +6121,9 @@ export class SettlementLegsEncrypted {
      * # Returns
      * A `SettlementLegs` object where each leg is either decrypted (`Some`) or not (`None`).
      *
+     * # Errors
+     * * Throws an error naming the first leg that is malformed or fails to decrypt for your role.
+     *
      * # Example
      * ```javascript
      * const decryptedLegs = encryptedLegs.tryDecrypt(accountKeys);
@@ -5553,7 +6140,10 @@ export class SettlementLegsEncrypted {
     tryDecrypt(account_keys) {
         _assertClass(account_keys, AccountKeys);
         const ret = wasm.settlementlegsencrypted_tryDecrypt(this.__wbg_ptr, account_keys.__wbg_ptr);
-        return SettlementLegs.__wrap(ret);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SettlementLegs.__wrap(ret[0]);
     }
     /**
      * Attempts to decrypt all legs as a mediator or auditor.
@@ -5730,6 +6320,17 @@ export class SettlementProof {
         return ret;
     }
     /**
+     * Gets the settlement reference, as a "0x"-prefixed hex string.
+     *
+     * Instant affirmations are generated before the settlement is on-chain, so they take the
+     * reference from here.
+     * @returns {any}
+     */
+    settlementRef() {
+        const ret = wasm.settlementproof_settlementRef(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * Serializes the settlement proof to a SCALE-encoded byte array.
      *
      * # Returns
@@ -5792,8 +6393,14 @@ export function generateRandomSeed() {
 }
 
 /**
- * Initialize the WASM module. This should be called once when loading the module.
- * It sets up panic hooks for better error messages in the browser console.
+ * Initialize the WASM module: sets up the console logger and the panic hook for better
+ * error messages in the browser console.
+ *
+ * It runs automatically when the module loads (`#[wasm_bindgen(start)]`) and is also
+ * exported, so callers may call it again. It is idempotent: later calls do nothing.
+ * Without this guard a second call re-registered the global logger, and `wasm_logger`
+ * reported "attempted to set a logger after the logging system was already initialized"
+ * with `console.error`.
  */
 export function init() {
     wasm.init();
@@ -5900,6 +6507,10 @@ export function __wbg___wbindgen_string_get_72bdf95d3ae505b1(arg0, arg1) {
 export function __wbg___wbindgen_throw_1506f2235d1bdba0(arg0, arg1) {
     throw new Error(getStringFromWasm0(arg0, arg1));
 }
+export function __wbg_accountpublickey_new(arg0) {
+    const ret = AccountPublicKey.__wrap(arg0);
+    return ret;
+}
 export function __wbg_call_8a89609d89f6608a() { return handleError(function (arg0, arg1) {
     const ret = arg0.call(arg1);
     return ret;
@@ -5924,6 +6535,10 @@ export function __wbg_error_78ff5b3a29b770e0(arg0) {
 }
 export function __wbg_error_9ad1450feb5d541d(arg0, arg1, arg2, arg3) {
     console.error(arg0, arg1, arg2, arg3);
+}
+export function __wbg_getPrototypeOf_af285f52dda56f77(arg0) {
+    const ret = Object.getPrototypeOf(arg0);
+    return ret;
 }
 export function __wbg_getRandomValues_c44a50d8cfdaebeb() { return handleError(function (arg0, arg1) {
     arg0.getRandomValues(arg1);
@@ -5969,6 +6584,10 @@ export function __wbg_instanceof_Uint8Array_86f30649f63ef9c2(arg0) {
 }
 export function __wbg_isArray_67c2c9c4313f4448(arg0) {
     const ret = Array.isArray(arg0);
+    return ret;
+}
+export function __wbg_is_4801976d24bcae5b(arg0, arg1) {
+    const ret = Object.is(arg0, arg1);
     return ret;
 }
 export function __wbg_iterator_8732428d309e270e() {
@@ -6088,6 +6707,11 @@ export function __wbindgen_cast_0000000000000003(arg0, arg1) {
     const ret = getStringFromWasm0(arg0, arg1);
     return ret;
 }
+export function __wbindgen_cast_0000000000000004(arg0) {
+    // Cast intrinsic for `U64 -> Externref`.
+    const ret = BigInt.asUintN(64, arg0);
+    return ret;
+}
 export function __wbindgen_init_externref_table() {
     const table = wasm.__wbindgen_externrefs;
     const offset = table.grow(4);
@@ -6157,6 +6781,18 @@ const EncryptionPublicKeyFinalization = (typeof FinalizationRegistry === 'undefi
 const FeeAccountLeafPathAndRootFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_feeaccountleafpathandroot_free(ptr, 1));
+const InstantReceiverAffirmationProofFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_instantreceiveraffirmationproof_free(ptr, 1));
+const InstantSenderAffirmationProofFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_instantsenderaffirmationproof_free(ptr, 1));
+const InstantSettlementProofFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_instantsettlementproof_free(ptr, 1));
+const InstantSettlementProofBuilderFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_instantsettlementproofbuilder_free(ptr, 1));
 const LegBuilderFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_legbuilder_free(ptr, 1));

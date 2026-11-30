@@ -121,8 +121,8 @@ export function SettlementProvider({ children }: { children: ReactNode }) {
    */
   const calculateRolesForLeg = useCallback(
     (params: {
-      senderEncryptionKey: string;
-      receiverEncryptionKey: string;
+      senderEncryptionKey?: string;
+      receiverEncryptionKey?: string;
       mediators: string[];
       auditors: string[];
       decryptedAs?: 'participant' | 'mediator' | 'auditor';
@@ -228,6 +228,7 @@ export function SettlementProvider({ children }: { children: ReactNode }) {
           const assetState = new AssetState(
             assetIdNum,
             assetDetails.assetKeysRaw.toU8a(),
+            assetDetails.frozen,
           );
 
           serviceLegs.push({

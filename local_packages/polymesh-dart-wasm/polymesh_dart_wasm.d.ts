@@ -276,7 +276,7 @@ export class AccountAssetState {
      * Gets the current confidential balance for this account asset.
      *
      * # Returns
-     * The balance as a `bigint`.
+     * The balance as a number up to `Number.MAX_SAFE_INTEGER`, and as a `bigint` above it.
      *
      * # Example
      * ```javascript
@@ -462,6 +462,22 @@ export class AccountAssetState {
      */
     receiverClaimProof(keys: AccountKeys, path: AccountLeafPathAndRoot, settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, asset_id: number, amount: any): ReceiverClaimProof;
     /**
+     * Generates the receiver's affirmation of a leg of an instant settlement.
+     *
+     * The amount is credited in the same transaction that creates the settlement, so there is no
+     * later claim. Bundle the proof into an `InstantSettlementProof` with
+     * `InstantSettlementProofBuilder`.
+     *
+     * # Arguments
+     * Same as `senderInstantAffirmProof`.
+     *
+     * # Errors
+     * * Throws an error if the leg cannot be decrypted as the receiver.
+     * * Throws an error if the asset ID or the provided amount doesn't match the leg.
+     * * Throws an error if proof generation fails.
+     */
+    receiverInstantAffirmProof(keys: AccountKeys, path: AccountLeafPathAndRoot, settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, asset_id: number, amount: any, submitter?: any | null): InstantReceiverAffirmationProof;
+    /**
      * Generates a zero-knowledge proof for the sender to affirm their participation in a settlement leg.
      *
      * As the sender in a confidential asset transfer, you must affirm the settlement leg
@@ -555,6 +571,31 @@ export class AccountAssetState {
      * ```
      */
     senderCounterUpdateProof(keys: AccountKeys, path: AccountLeafPathAndRoot, settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, asset_id: number, amount: any): SenderCounterUpdateProof;
+    /**
+     * Generates the sender's affirmation of a leg of an instant settlement.
+     *
+     * The leg settles in the same transaction that creates the settlement, so there is no later
+     * claim or revert. Bundle the proof into an `InstantSettlementProof` with
+     * `InstantSettlementProofBuilder`.
+     *
+     * # Arguments
+     * * `keys` - The account keys proving ownership of this account.
+     * * `path` - The curve tree path from the account leaf to the tree root.
+     * * `settlement_ref` - The settlement reference, from `SettlementProof.settlementRef()`.
+     * * `leg_id` - The leg ID within the settlement.
+     * * `leg_enc` - The encrypted settlement leg.
+     * * `asset_id` - The asset ID being transferred (must match the leg's asset).
+     * * `amount` - Optional amount to check against the leg. Pass `null` or `undefined` to skip.
+     * * `submitter` - Optional account ID of the signer that submits the proof inside an
+     *   `InstantSettlementProof`, as 32 bytes (hex string or `Uint8Array`, e.g.
+     *   `PolymeshSigner.accountIdBytes()`). Omit it for a standalone transaction.
+     *
+     * # Errors
+     * * Throws an error if the leg cannot be decrypted as the sender.
+     * * Throws an error if the asset ID or the provided amount doesn't match the leg.
+     * * Throws an error if proof generation fails.
+     */
+    senderInstantAffirmProof(keys: AccountKeys, path: AccountLeafPathAndRoot, settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, asset_id: number, amount: any, submitter?: any | null): InstantSenderAffirmationProof;
     /**
      * Generates a zero-knowledge proof for the sender to revert (cancel) their affirmation
      * of a settlement leg.
@@ -660,6 +701,18 @@ export class AccountKeys {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Checks that both secret keys are non-zero and match their public keys.
+     *
+     * # Errors
+     * * Throws an error naming the inconsistent key pair.
+     *
+     * # Example
+     * ```javascript
+     * keys.checkConsistency();
+     * ```
+     */
+    checkConsistency(): void;
+    /**
      * Clears the secret keys from memory by zeroing them out.
      *
      * The `AccountKeys` instance can't be used after calling this method.
@@ -716,6 +769,9 @@ export class AccountKeys {
      * * `accept` - Boolean indicating whether to accept (true) or reject (false) the leg.
      * * `asset_id` - The asset ID of the settlement leg.
      * * `amount` - The expected amount (can be null/undefined to skip check).
+     * * `submitter` - Optional account ID of the signer that submits the proof inside an
+     *   `InstantSettlementProof`, as 32 bytes (hex string or `Uint8Array`, e.g.
+     *   `PolymeshSigner.accountIdBytes()`). Omit it for a standalone transaction.
      *
      * # Returns
      * A `MediatorAffirmationProof` that can be submitted to the blockchain.
@@ -725,12 +781,12 @@ export class AccountKeys {
      * * Throws an error if asset ID or amount do not match.
      * * Throws an error if the account is not a mediator for the leg.
      */
-    mediatorAffirmationProof(settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, accept: boolean, asset_id: number, amount: any): MediatorAffirmationProof;
+    mediatorAffirmationProof(settlement_ref: any, leg_id: number, leg_enc: SettlementLegEncrypted, accept: boolean, asset_id: number, amount: any, submitter?: any | null): MediatorAffirmationProof;
     /**
      * Creates new account keys from a hexadecimal seed string.
      *
      * # Arguments
-     * * `seed_hex` - A 32-byte hexadecimal string (64 hex characters), with or without "0x" prefix.
+     * * `seed_hex` - A 32-byte hexadecimal string (64 hex characters), with or without a "0x"/"0X" prefix.
      *
      * # Returns
      * A new `AccountKeys` object containing the generated secret keys.
@@ -1499,7 +1555,7 @@ export class AccountState {
      * Gets the confidential balance for this account.
      *
      * # Returns
-     * The balance as a `bigint`.
+     * The balance as a number up to `Number.MAX_SAFE_INTEGER`, and as a `bigint` above it.
      *
      * # Example
      * ```javascript
@@ -2198,31 +2254,34 @@ export class AssetState {
      */
     mediatorCount(): number;
     /**
-     * Creates a new asset state from the chain's `confidentialAssets.keys(assetId)` value. `frozen` is `false`.
+     * Creates a new asset state from the chain's `confidentialAssets.keys(assetId)` and
+     * `confidentialAssets.assetFrozen(assetId)` values.
      *
      * # Arguments
      * * `asset_id` - The unique identifier for this confidential asset (as a number).
      * * `asset_keys` - Either the SCALE-encoded `AssetKeys` as a `Uint8Array` or hex string, or an object
      *   `{ encKeys, mediators }` where `encKeys` are the auditor and mediator encryption public keys
      *   and `mediators` are the mediator account public keys, each as a hex string.
+     * * `frozen` - Whether the asset is frozen. Defaults to `false`.
      *
      * # Returns
      * A new `AssetState` object.
      *
      * # Errors
-     * * Throws an error if any key cannot be decoded or is invalid.
+     * * Throws an error if any key cannot be decoded or is invalid, or the bytes have trailing data.
      *
      * # Examples
      * ```javascript
      * // From Polkadot.js chain data (recommended)
      * const assetKeys = await api.query.confidentialAssets.keys(assetId);
-     * const assetState = new AssetState(assetId, assetKeys.unwrap().toU8a());
+     * const frozen = await api.query.confidentialAssets.assetFrozen(assetId);
+     * const assetState = new AssetState(assetId, assetKeys.unwrap().toU8a(), frozen.isSome);
      *
      * // Use in settlement legs
      * const leg = new LegBuilder(senderKeys, receiverKeys, assetState, amount);
      * ```
      */
-    constructor(asset_id: number, asset_keys: any);
+    constructor(asset_id: number, asset_keys: any, frozen?: boolean | null);
     /**
      * Serializes the asset state to a SCALE-encoded byte array.
      *
@@ -2537,6 +2596,179 @@ export class FeeAccountLeafPathAndRoot {
 }
 
 /**
+ * Zero-knowledge proof that the receiver affirms a leg of an instant settlement.
+ *
+ * Generated by `AccountAssetState.receiverInstantAffirmProof()` and bundled into an `InstantSettlementProof`
+ * with `InstantSettlementProofBuilder`.
+ */
+export class InstantReceiverAffirmationProof {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Imports a proof from a SCALE-encoded byte array.
+     *
+     * # Errors
+     * * Throws an error if the bytes are not a valid SCALE-encoded proof.
+     */
+    static fromBytes(bytes: Uint8Array): InstantReceiverAffirmationProof;
+    /**
+     * Imports a proof from a hex string, with or without a "0x"/"0X" prefix.
+     *
+     * # Errors
+     * * Throws an error if the string is not valid hex or not a valid proof.
+     */
+    static fromHex(hex_str: string): InstantReceiverAffirmationProof;
+    /**
+     * Exports the proof as a SCALE-encoded byte array.
+     */
+    toBytes(): Uint8Array;
+    /**
+     * Exports the proof as a hex string without a "0x" prefix.
+     */
+    toHex(): string;
+}
+
+/**
+ * Zero-knowledge proof that the sender affirms a leg of an instant settlement.
+ *
+ * Generated by `AccountAssetState.senderInstantAffirmProof()` and bundled into an `InstantSettlementProof`
+ * with `InstantSettlementProofBuilder`.
+ */
+export class InstantSenderAffirmationProof {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Imports a proof from a SCALE-encoded byte array.
+     *
+     * # Errors
+     * * Throws an error if the bytes are not a valid SCALE-encoded proof.
+     */
+    static fromBytes(bytes: Uint8Array): InstantSenderAffirmationProof;
+    /**
+     * Imports a proof from a hex string, with or without a "0x"/"0X" prefix.
+     *
+     * # Errors
+     * * Throws an error if the string is not valid hex or not a valid proof.
+     */
+    static fromHex(hex_str: string): InstantSenderAffirmationProof;
+    /**
+     * Exports the proof as a SCALE-encoded byte array.
+     */
+    toBytes(): Uint8Array;
+    /**
+     * Exports the proof as a hex string without a "0x" prefix.
+     */
+    toHex(): string;
+}
+
+/**
+ * A settlement bundled with every leg's affirmations, for the `executeInstantSettlement`
+ * transaction. Built with `InstantSettlementProofBuilder`.
+ */
+export class InstantSettlementProof {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Imports a proof from a SCALE-encoded byte array.
+     *
+     * # Errors
+     * * Throws an error if the bytes are not a valid SCALE-encoded instant settlement proof.
+     */
+    static fromBytes(bytes: Uint8Array): InstantSettlementProof;
+    /**
+     * Imports a proof from a hex string, with or without a "0x"/"0X" prefix.
+     *
+     * # Errors
+     * * Throws an error if the string is not valid hex or not a valid proof.
+     */
+    static fromHex(hex_str: string): InstantSettlementProof;
+    /**
+     * Gets the number of legs.
+     */
+    legCount(): number;
+    /**
+     * Gets the settlement reference, as a "0x"-prefixed hex string.
+     */
+    settlementRef(): any;
+    /**
+     * Exports the proof as a SCALE-encoded byte array.
+     */
+    toBytes(): Uint8Array;
+    /**
+     * Exports the proof as a hex string without a "0x" prefix.
+     */
+    toHex(): string;
+}
+
+/**
+ * Bundles a `SettlementProof` with every leg's sender, receiver and mediator affirmations into
+ * an `InstantSettlementProof`, which creates and settles the settlement in one transaction.
+ *
+ * Legs are added in order, each with its own leg ID, and every mediator of a leg must accept.
+ * The chain verifies every proof in the bundle against the submitting signer's account, so the
+ * settlement and every affirmation are generated with the same `submitter`.
+ *
+ * # Example
+ * ```javascript
+ * const submitter = issuer.accountIdBytes();
+ * const settlement = settlementBuilder.build(submitter);
+ * const settlementRef = settlement.settlementRef();
+ * const legs = settlement.getEncryptedLegs();
+ * const sender = senderState.senderInstantAffirmProof(
+ *   senderKeys, senderPath, settlementRef, 0, legs.getLeg(0), assetId, amount, submitter);
+ * const receiver = receiverState.receiverInstantAffirmProof(
+ *   receiverKeys, receiverPath, settlementRef, 0, legs.getLeg(0), assetId, amount, submitter);
+ *
+ * const builder = new InstantSettlementProofBuilder(settlement);
+ * builder.addLeg(sender, receiver);
+ * builder.addMediatorAffirmation(0, mediatorKeys.mediatorAffirmationProof(
+ *   settlementRef, 0, legs.getLeg(0), true, assetId, amount, submitter));
+ * const proof = builder.build();
+ * await issuer.executeInstantSettlement(proof);
+ * ```
+ */
+export class InstantSettlementProofBuilder {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Adds the sender and receiver affirmations of the next leg, whose leg ID is the number of
+     * legs added so far.
+     *
+     * # Errors
+     * * Throws an error if every leg of the settlement is already added.
+     * * Throws an error if either proof is for a different leg.
+     */
+    addLeg(sender: InstantSenderAffirmationProof, receiver: InstantReceiverAffirmationProof): void;
+    /**
+     * Adds a mediator's affirmation to leg `leg_id`.
+     *
+     * # Errors
+     * * Throws an error if leg `leg_id` is not added yet.
+     * * Throws an error if the proof is for a different leg or rejects the leg.
+     * * Throws an error if the leg already has an affirmation from the same mediator.
+     */
+    addMediatorAffirmation(leg_id: number, proof: MediatorAffirmationProof): void;
+    /**
+     * Builds the `InstantSettlementProof`.
+     *
+     * # Errors
+     * * Throws an error if a leg of the settlement has no affirmations.
+     * * Throws an error if a leg with a hidden asset ID lacks an affirmation from one of its
+     *   mediators. A leg with a revealed asset ID takes its mediators from the asset, so the chain
+     *   checks that count.
+     * * Throws an error if a leg has more mediators than the chain allows.
+     */
+    build(): InstantSettlementProof;
+    /**
+     * Starts a bundle for `settlement`.
+     */
+    constructor(settlement: SettlementProof);
+}
+
+/**
  * Holds the information needed for a single transfer leg in a settlement.
  *
  * A leg represents a confidential transfer of a specific amount of an asset from one
@@ -2630,7 +2862,7 @@ export class MasterSeed {
      * Creates a new MasterSeed from a hexadecimal seed string.
      *
      * # Arguments
-     * * `seed` - A "0x"-prefixed hexadecimal string, or else a string whose raw bytes are used.
+     * * `seed` - A "0x"- or "0X"-prefixed hexadecimal string, or else a string whose raw bytes are used.
      *   Must decode to at least 32 bytes.
      *
      * # Returns
@@ -3264,6 +3496,11 @@ export class SettlementBuilder {
      * This consumes the builder and generates the zero-knowledge proof that can
      * be submitted to the blockchain to create the settlement.
      *
+     * # Arguments
+     * * `submitter` - Optional account ID of the signer that submits the proof inside an
+     *   `InstantSettlementProof`, as 32 bytes (hex string or `Uint8Array`, e.g.
+     *   `PolymeshSigner.accountIdBytes()`). Omit it for a standalone transaction.
+     *
      * # Returns
      * A `SettlementProof` ready to be submitted on-chain.
      *
@@ -3276,7 +3513,7 @@ export class SettlementBuilder {
      * const result = await signer.createSettlement(proof);
      * ```
      */
-    build(): SettlementProof;
+    build(submitter?: any | null): SettlementProof;
     /**
      * Creates a new settlement builder.
      *
@@ -3311,8 +3548,13 @@ export class SettlementBuilder {
  * The fields are accessible as properties in JavaScript.
  *
  * # Properties
- * * `sender` - The sender's encryption public keys (`EncryptionPublicKey`)
- * * `receiver` - The receiver's encryption public keys (`EncryptionPublicKey`)
+ * * `role` - The caller's role in the leg: `Sender`, `Receiver`, `Mediator` or `Auditor`
+ * * `roleIndex` - The caller's key index for a `Mediator` or `Auditor` role (number), otherwise
+ *   `undefined`
+ * * `sender` - The sender's encryption public key (`EncryptionPublicKey`), or `undefined` when the
+ *   leg hides it from the receiver decrypting it
+ * * `receiver` - The receiver's encryption public key (`EncryptionPublicKey`), or `undefined` when
+ *   the leg hides it from the sender decrypting it
  * * `assetId` - The asset identifier (number)
  * * `amount` - The transfer amount (number)
  *
@@ -3322,10 +3564,17 @@ export class SettlementBuilder {
  * if (leg) {
  *     console.log('Decrypted leg details:');
  *     console.log('Role:', leg.role);
- *     console.log('Sender:', leg.sender.toJson());
- *     console.log('Receiver:', leg.receiver.toJson());
+ *     console.log('Sender:', leg.sender?.toJson());
+ *     console.log('Receiver:', leg.receiver?.toJson());
  *     console.log('Asset ID:', leg.assetId);
  *     console.log('Amount:', leg.amount);
+ * }
+ *
+ * // As a mediator, `roleIndex` is the index the chain records the affirmation under.
+ * const mediated = encryptedLeg.tryDecryptAsMediatorOrAuditor(encKeys, null, accountPublicKey);
+ * if (mediated?.role === 'Mediator') {
+ *     const status = await api.query.confidentialAssets.legAffirmationStatus(
+ *         settlementRef, legId, { Mediator: mediated.roleIndex });
  * }
  * ```
  */
@@ -3343,9 +3592,35 @@ export class SettlementLeg {
     [Symbol.dispose](): void;
     amount: bigint;
     assetId: number;
-    receiver: EncryptionPublicKey;
+    get receiver(): EncryptionPublicKey | undefined;
+    set receiver(value: EncryptionPublicKey | null | undefined);
+    /**
+     * The caller's key index for this leg when `role` is `Mediator` or `Auditor`, otherwise
+     * `undefined`.
+     *
+     * For a mediator this is the index the chain records the mediator's affirmation under
+     * (`legAffirmationStatus(settlementRef, legId, Mediator(roleIndex))`), and the index
+     * `mediatorAffirmationProof` affirms with. It is the mediator's position in the leg's own
+     * mediator list, fixed when the settlement is created, so it does not change if the asset's
+     * mediators are updated later. For an auditor it is the index of the encryption key the
+     * leg was decrypted with.
+     */
+    get roleIndex(): number | undefined;
+    /**
+     * The caller's key index for this leg when `role` is `Mediator` or `Auditor`, otherwise
+     * `undefined`.
+     *
+     * For a mediator this is the index the chain records the mediator's affirmation under
+     * (`legAffirmationStatus(settlementRef, legId, Mediator(roleIndex))`), and the index
+     * `mediatorAffirmationProof` affirms with. It is the mediator's position in the leg's own
+     * mediator list, fixed when the settlement is created, so it does not change if the asset's
+     * mediators are updated later. For an auditor it is the index of the encryption key the
+     * leg was decrypted with.
+     */
+    set roleIndex(value: number | null | undefined);
     role: string;
-    sender: EncryptionPublicKey;
+    get sender(): EncryptionPublicKey | undefined;
+    set sender(value: EncryptionPublicKey | null | undefined);
 }
 
 /**
@@ -3448,6 +3723,36 @@ export class SettlementLegEncrypted {
      */
     static fromHex(hex_str: string): SettlementLegEncrypted;
     /**
+     * Returns the mediator index of `affirmation_key` in this leg, without decrypting the leg.
+     *
+     * Each mediator entry of the leg is checked with `encryption_key` for an encryption of
+     * `affirmation_key`. This works for any account, including a sender or receiver that also
+     * mediates the leg, for which `tryDecrypt` reports only the participant role.
+     *
+     * # Arguments
+     * * `encryption_key` - The encryption key pair of the account.
+     * * `affirmation_key` - The account public key of the account.
+     *
+     * # Returns
+     * The index the chain records the mediator's affirmation under
+     * (`legAffirmationStatus(settlementRef, legId, Mediator(index))`), or `undefined` when the
+     * account is not a mediator of the leg.
+     *
+     * # Errors
+     * * Throws an error if the leg or `affirmation_key` cannot be decoded.
+     *
+     * # Example
+     * ```javascript
+     * const index = encryptedLeg.mediatorIndex(
+     *     accountKeys.encryptionKeyPair(), accountKeys.publicKeys().accountPublicKey());
+     * if (index !== undefined) {
+     *     const status = await api.query.confidentialAssets.legAffirmationStatus(
+     *         settlementRef, legId, { Mediator: index });
+     * }
+     * ```
+     */
+    mediatorIndex(encryption_key: EncryptionKeyPair, affirmation_key: AccountPublicKey): number | undefined;
+    /**
      * Serializes the encrypted leg to a SCALE-encoded byte array.
      *
      * # Returns
@@ -3481,7 +3786,10 @@ export class SettlementLegEncrypted {
      *
      * # Returns
      * * `Some(SettlementLeg)` if decryption succeeded (you are the sender or receiver).
-     * * `None` if decryption failed (you are not involved in this leg).
+     * * `None` if you are not the sender or receiver of this leg.
+     *
+     * # Errors
+     * * Throws an error if the leg is malformed or fails to decrypt for your role.
      *
      * # Example
      * ```javascript
@@ -3511,10 +3819,15 @@ export class SettlementLegEncrypted {
      *
      * # Returns
      * * `Some(SettlementLeg)` if decryption succeeded.
-     * * `None` if decryption failed (you are not a mediator/auditor for this asset).
+     * * `None` if the key is not a mediator/auditor key of the leg. When the asset ID is revealed,
+     *   only the amount identifies the key, so a leg whose amount is above `max_amount` is also `None`.
      *
      * # Errors
      * * Throws an error if `max_amount` is not a valid balance.
+     * * Throws an error if the key is a mediator/auditor key of the leg but the amount is above
+     *   `max_amount`.
+     * * Throws an error if `affirmation_key` matches a mediator of the leg but the asset ID is
+     *   above `max_asset_id`.
      *
      * # Example
      * ```javascript
@@ -3692,6 +4005,9 @@ export class SettlementLegsEncrypted {
      * # Returns
      * A `SettlementLegs` object where each leg is either decrypted (`Some`) or not (`None`).
      *
+     * # Errors
+     * * Throws an error naming the first leg that is malformed or fails to decrypt for your role.
+     *
      * # Example
      * ```javascript
      * const decryptedLegs = encryptedLegs.tryDecrypt(accountKeys);
@@ -3828,6 +4144,13 @@ export class SettlementProof {
      */
     getMemo(): any;
     /**
+     * Gets the settlement reference, as a "0x"-prefixed hex string.
+     *
+     * Instant affirmations are generated before the settlement is on-chain, so they take the
+     * reference from here.
+     */
+    settlementRef(): any;
+    /**
      * Serializes the settlement proof to a SCALE-encoded byte array.
      *
      * # Returns
@@ -3865,8 +4188,14 @@ export class SettlementProof {
 export function generateRandomSeed(): string;
 
 /**
- * Initialize the WASM module. This should be called once when loading the module.
- * It sets up panic hooks for better error messages in the browser console.
+ * Initialize the WASM module: sets up the console logger and the panic hook for better
+ * error messages in the browser console.
+ *
+ * It runs automatically when the module loads (`#[wasm_bindgen(start)]`) and is also
+ * exported, so callers may call it again. It is idempotent: later calls do nothing.
+ * Without this guard a second call re-registered the global logger, and `wasm_logger`
+ * reported "attempted to set a logger after the logging system was already initialized"
+ * with `console.error`.
  */
 export function init(): void;
 

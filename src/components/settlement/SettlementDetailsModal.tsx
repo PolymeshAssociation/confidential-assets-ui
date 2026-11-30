@@ -637,15 +637,7 @@ export function SettlementDetailsModal({
                   ? assetDetailsMap.get(decryptedLeg.details.assetId)
                   : null;
 
-                // Find the user's mediator index in this leg. Use the leg's own mediators
-                // (`legMediators`), not the asset's current ones, which can change after the
-                // settlement is created. Mediators are identified by their account public key.
-                const userMediatorIndex =
-                  selectedKey && decryptedLeg
-                    ? decryptedLeg.details.mediators.indexOf(
-                        selectedKey.publicKey,
-                      )
-                    : -1;
+                const userMediatorIndex = decryptedLeg?.details.mediatorIndex;
 
                 return (
                   <Accordion.Item key={legId} value={legId.toString()}>
@@ -723,12 +715,18 @@ export function SettlementDetailsModal({
                                       </Badge>
                                     )}
                                   </Group>
-                                  <TruncatedKey
-                                    value={
-                                      decryptedLeg.details.senderEncryptionKey
-                                    }
-                                    showCopy
-                                  />
+                                  {decryptedLeg.details.senderEncryptionKey ? (
+                                    <TruncatedKey
+                                      value={
+                                        decryptedLeg.details.senderEncryptionKey
+                                      }
+                                      showCopy
+                                    />
+                                  ) : (
+                                    <Text size="sm" c="dimmed">
+                                      Hidden
+                                    </Text>
+                                  )}
                                 </Stack>
                               </Paper>
                             </Grid.Col>
@@ -747,12 +745,20 @@ export function SettlementDetailsModal({
                                       </Badge>
                                     )}
                                   </Group>
-                                  <TruncatedKey
-                                    value={
-                                      decryptedLeg.details.receiverEncryptionKey
-                                    }
-                                    showCopy
-                                  />
+                                  {decryptedLeg.details
+                                    .receiverEncryptionKey ? (
+                                    <TruncatedKey
+                                      value={
+                                        decryptedLeg.details
+                                          .receiverEncryptionKey
+                                      }
+                                      showCopy
+                                    />
+                                  ) : (
+                                    <Text size="sm" c="dimmed">
+                                      Hidden
+                                    </Text>
+                                  )}
                                 </Stack>
                               </Paper>
                             </Grid.Col>
@@ -793,7 +799,7 @@ export function SettlementDetailsModal({
                               const senderStatus = affirmStatus?.sender;
                               const receiverStatus = affirmStatus?.receiver;
                               const mediatorStatus =
-                                userMediatorIndex !== -1 && affirmStatus
+                                userMediatorIndex !== undefined && affirmStatus
                                   ? affirmStatus.mediators.get(
                                       userMediatorIndex,
                                     )
