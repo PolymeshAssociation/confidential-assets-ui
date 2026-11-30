@@ -5857,6 +5857,8 @@ export class SettlementLegEncrypted {
      * * Throws an error if `max_amount` is not a valid balance.
      * * Throws an error if the key is a mediator/auditor key of the leg but the amount is above
      *   `max_amount`.
+     * * Throws an error if `affirmation_key` matches a mediator of the leg but the asset ID is
+     *   above `max_asset_id`.
      *
      * # Example
      * ```javascript
