@@ -5811,7 +5811,10 @@ export class SettlementLegEncrypted {
      *
      * # Returns
      * * `Some(SettlementLeg)` if decryption succeeded (you are the sender or receiver).
-     * * `None` if decryption failed (you are not involved in this leg).
+     * * `None` if you are not the sender or receiver of this leg.
+     *
+     * # Errors
+     * * Throws an error if the leg is malformed or fails to decrypt for your role.
      *
      * # Example
      * ```javascript
@@ -6110,6 +6113,9 @@ export class SettlementLegsEncrypted {
      * # Returns
      * A `SettlementLegs` object where each leg is either decrypted (`Some`) or not (`None`).
      *
+     * # Errors
+     * * Throws an error naming the first leg that is malformed or fails to decrypt for your role.
+     *
      * # Example
      * ```javascript
      * const decryptedLegs = encryptedLegs.tryDecrypt(accountKeys);
@@ -6126,7 +6132,10 @@ export class SettlementLegsEncrypted {
     tryDecrypt(account_keys) {
         _assertClass(account_keys, AccountKeys);
         const ret = wasm.settlementlegsencrypted_tryDecrypt(this.__wbg_ptr, account_keys.__wbg_ptr);
-        return SettlementLegs.__wrap(ret);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return SettlementLegs.__wrap(ret[0]);
     }
     /**
      * Attempts to decrypt all legs as a mediator or auditor.
