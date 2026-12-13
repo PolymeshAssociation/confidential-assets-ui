@@ -1,184 +1,50 @@
 /**
- * Revert Sender Affirmation Service
+ * Take back the sender's affirmation of a settlement leg
  *
- * Handles sender reverting (cancelling) their affirmation of a settlement leg which rejects the instruction
+ * Library call: `AccountAssetState.senderRevertAffirmationProof(keys, path, legRef, leg,
+ * check)`. Extrinsic: `confidentialAssets.senderRevertAffirmation(proof)`.
+ *
+ * The leg amount returns to the sender's balance and its counter falls by one. The chain
+ * accepts it only if this account has affirmed the leg as sender, and only while the
+ * settlement is pending or after it was rejected. On a pending settlement it rejects the whole
+ * settlement, every leg, and this leg's sender status becomes final: it is not a harmless
+ * undo. On a rejected settlement it unlocks the amount.
+ *
+ * Before any proof is built, `assertRevertable` checks both conditions at the best head
+ * (`beforeProof`, under the state lock). The chain can still refuse it:
+ * `InvalidAffirmationStatusTransition` (not affirmed), `SettlementAlreadyExecuted` (executed,
+ * or rejected and finalized), `AlreadyFinalized` (already reverted) or `NullifierAlreadyUsed`.
+ * A refusal still costs the fee; the pending state is discarded (`LegProofRefusedError`).
+ *
+ * Shared flow (`runLegStateProof`): the state lock, `assertSpendable`, `assertStateCurrent`,
+ * and the pending state persisted before sending and settled with the outcome.
  */
 
-import type { TransactionState } from '@/context/transaction/types';
-import { buildAccountLeafPathWithRoot } from '@/utils/curveTreeQueries';
-import type { ApiPromise } from '@polkadot/api';
-import type { SubmittableExtrinsic } from '@polkadot/api/types';
-import type { EventRecord } from '@polkadot/types/interfaces';
-import type { ISubmittableResult } from '@polkadot/types/types';
-import type { AccountKeys } from '@polymesh/polymesh-dart-wasm';
-import {
-  commitAndExportState,
-  extractAndValidateLeafIndex,
-  restoreAccountAssetState,
-} from '../helpers';
-import { queryEncryptedLeg } from './settlementHelpers';
-
-// ============================================================================
-// Types
-// ============================================================================
-
-export interface RevertSenderAffirmationParams {
-  /**
-   * Settlement ID (SettlementRef - 32-byte array as hex string)
-   */
-  settlementId: string;
-  /**
-   * Leg ID (0-indexed)
-   */
-  legId: number;
-  /**
-   * Asset ID involved in the leg
-   */
-  assetId: string;
-  /**
-   * Optional amount for validation (if decrypted beforehand)
-   * If provided, WASM will verify it matches the encrypted leg amount
-   */
-  amount?: string | number | bigint;
-  /**
-   * Base64-encoded account asset state bytes from storage
-   */
-  stateBytes: string;
-  /**
-   * Polkadot API instance
-   */
-  polkadotApi: ApiPromise;
-  /**
-   * The AccountKeys instance for the confidential account.
-   */
-  accountKeys: AccountKeys;
-  /**
-   * Transaction submission function
-   */
-  submitTransaction: (params: {
-    tx: SubmittableExtrinsic<'promise', ISubmittableResult>;
-    tag: string;
-    onStatusChange?: (state: TransactionState) => void;
-  }) => Promise<{
-    txHash: string;
-    blockHash: string;
-    blockNumber: number;
-    txIndex: number;
-    events: EventRecord[];
-  }>;
-  /**
-   * Progress callbacks
-   */
-  onBuildingProof?: () => void;
-  onSubmitting?: () => void;
-}
-
-export interface RevertSenderAffirmationResult {
-  /**
-   * Transaction hash
-   */
-  txHash: string;
-  /**
-   * Block hash
-   */
-  blockHash: string;
-  /**
-   * Block number
-   */
-  blockNumber: number;
-  /**
-   * Transaction index
-   */
-  txIndex: number;
-  /**
-   * Updated account asset state bytes (base64)
-   */
-  updatedStateBytes: string;
-  /**
-   * New leaf index from events
-   */
-  newLeafIndex: string;
-}
-
-// ============================================================================
-// Main Function
-// ============================================================================
+import { assertRevertable } from './legPrechecks';
+import type {
+  LegStateProofParams,
+  SettlementOperationResult,
+} from './settlementHelpers';
+import { runLegStateProof } from './settlementHelpers';
 
 /**
- * Revert (cancel) sender affirmation of a settlement leg
+ * Take back the sender's affirmation of a pending (which rejects it) or rejected settlement.
  *
- * @param params - Revert parameters
- * @returns Transaction result with updated state
+ * @returns the transaction result, the settled, persisted record and the chain view
+ * @throws RevertUnavailableError before any proof is built (nothing sent)
+ * @throws LegProofRefusedError when the chain refused it (fee paid, pending state discarded)
+ * @throws the other errors of `runLegStateProof`
  */
 export async function revertSenderAffirmation(
-  params: RevertSenderAffirmationParams,
-): Promise<RevertSenderAffirmationResult> {
-  const {
-    settlementId,
-    legId,
-    assetId,
-    amount,
-    stateBytes,
-    polkadotApi,
-    accountKeys,
-    submitTransaction,
-    onBuildingProof,
-    onSubmitting,
-  } = params;
-
-  // Restore account asset state
-  const accountAssetState = restoreAccountAssetState(stateBytes);
-  const currentLeafIndex = accountAssetState.leafIndex();
-
-  // Query encrypted leg from chain
-  const encryptedLeg = await queryEncryptedLeg(
-    polkadotApi,
-    settlementId,
-    legId,
-  );
-
-  // Build account leaf path
-  onBuildingProof?.();
-  const accountLeafPath = await buildAccountLeafPathWithRoot({
-    currentLeafIndex,
-    polkadotApi,
+  params: LegStateProofParams,
+): Promise<SettlementOperationResult> {
+  return runLegStateProof('senderRevertAffirmation', params, {
+    beforeProof: () =>
+      assertRevertable(
+        params.polkadotApi,
+        params.settlementId,
+        params.legId,
+        'Sender',
+      ),
   });
-
-  // Generate sender revert proof
-  const revertProof = accountAssetState.senderRevertProof(
-    accountKeys,
-    accountLeafPath,
-    settlementId,
-    legId,
-    encryptedLeg,
-    parseInt(assetId, 10),
-    amount ?? null,
-  );
-
-  const proofBytes = revertProof.toBytes();
-
-  // Submit transaction
-  onSubmitting?.();
-  const tx =
-    polkadotApi.tx.confidentialAssets.senderRevertAffirmation(proofBytes);
-  const result = await submitTransaction({
-    tx,
-    tag: 'confidentialAssets.senderRevertAffirmation',
-  });
-
-  // Extract new leaf index and commit state
-  const newLeafIndex = extractAndValidateLeafIndex(result.events, polkadotApi);
-  const updatedStateBytes = commitAndExportState(
-    accountAssetState,
-    newLeafIndex,
-  );
-
-  return {
-    txHash: result.txHash,
-    blockHash: result.blockHash,
-    blockNumber: result.blockNumber,
-    txIndex: result.txIndex,
-    updatedStateBytes,
-    newLeafIndex: newLeafIndex.toString(),
-  };
 }

@@ -1,101 +1,58 @@
 /**
  * Affirm Settlement as Mediator Service
  *
- * Handles mediator affirmation of settlement legs
+ * A mediator accepts or rejects a settlement leg with `AccountKeys.mediatorAffirmationProof`,
+ * built in the worker (`dartHandler.ts`), which finds the mediator in the leg by the account's
+ * affirmation key. It spends no account
+ * state, so the outcome only decides what to report (`submitWithoutState`).
  */
 
-import type { TransactionState } from '@/context/transaction/types';
+import type { TxOutcome } from '@/services/transaction/outcome';
+import type {
+  SubmitTransaction,
+  TransactionResult,
+} from '@/services/transaction/types';
+import { hexByteLength } from '@/utils/hex';
 import type { ApiPromise } from '@polkadot/api';
-import type { SubmittableExtrinsic } from '@polkadot/api/types';
-import type { EventRecord } from '@polkadot/types/interfaces';
-import type { ISubmittableResult } from '@polkadot/types/types';
-import type { AccountKeys } from '@polymesh/polymesh-dart-wasm';
-import { queryEncryptedLeg } from './settlementHelpers';
+import type { ChainRecord } from '../chainRecord';
+import { envelopeOf, mediatorKeyIndexOf, recordOf } from '../chainRecord';
+import type { DartApi } from '../dartApi';
+import type { LegAmount } from './settlementHelpers';
+import {
+  legCheck,
+  legRef,
+  queryEncryptedLegBytes,
+  submitWithoutState,
+} from './settlementHelpers';
 
 // ============================================================================
 // Types
 // ============================================================================
 
 export interface AffirmSettlementMediatorParams {
-  /**
-   * Settlement ID (SettlementRef - 32-byte array as hex string)
-   */
+  /** Settlement reference (32 bytes as hex). */
   settlementId: string;
-
-  /**
-   * Leg ID (0-indexed)
-   */
+  /** Leg index in the settlement. */
   legId: number;
-
-  /**
-   * Asset ID involved in the leg
-   */
+  /** Asset ID of the leg (decimal string). */
   assetId: string;
-
-  /**
-   * Optional amount for validation (if decrypted beforehand)
-   * If provided, WASM will verify it matches the encrypted leg amount
-   */
-  amount?: string | number | bigint;
-
-  /**
-   * Whether to accept (affirm) or reject the settlement leg.
-   * Defaults to true (affirm).
-   */
+  /** Optional amount to check the leg against. `0` is a valid amount. */
+  amount?: LegAmount | null;
+  /** Accept (affirm) or reject the leg. Defaults to `true`. */
   accept?: boolean;
-
-  /**
-   * Polkadot API instance
-   */
   polkadotApi: ApiPromise;
-
-  /**
-   * The AccountKeys instance for the confidential account.
-   */
-  accountKeys: AccountKeys;
-
-  /**
-   * Transaction submission function
-   */
-  submitTransaction: (params: {
-    tx: SubmittableExtrinsic<'promise', ISubmittableResult>;
-    tag: string;
-    onStatusChange?: (state: TransactionState) => void;
-  }) => Promise<{
-    txHash: string;
-    blockHash: string;
-    blockNumber: number;
-    txIndex: number;
-    events: EventRecord[];
-  }>;
-
-  /**
-   * Progress callbacks
-   */
+  /** The holder of the account's keys (the DART worker in the browser). */
+  dart: DartApi;
+  submitTransaction: SubmitTransaction;
   onBuildingProof?: () => void;
   onSubmitting?: () => void;
 }
 
-export interface AffirmSettlementMediatorResult {
-  /**
-   * Transaction hash
-   */
-  txHash: string;
-
-  /**
-   * Block hash
-   */
-  blockHash: string;
-
-  /**
-   * Block number
-   */
-  blockNumber: number;
-
-  /**
-   * Transaction index
-   */
-  txIndex: number;
+export interface AffirmSettlementMediatorResult extends TransactionResult {
+  /** The mapped outcome (`unknown` only because no account state was updated). */
+  outcome: TxOutcome;
+  /** The public record: the leg, accept or reject, the mediator's index. No account state. */
+  chainRecord: ChainRecord;
 }
 
 // ============================================================================
@@ -103,10 +60,11 @@ export interface AffirmSettlementMediatorResult {
 // ============================================================================
 
 /**
- * Affirm settlement as mediator
+ * Accept or reject a settlement leg as one of its mediators.
  *
- * @param params - Affirmation parameters
- * @returns Transaction result
+ * @throws DartWasmError `NotMediator` if the account doesn't mediate the leg, `AssetMismatch`
+ *   or `AmountMismatch` if the check fails
+ * @throws the refusal error, or TransactionOutcomeUnknownError when the outcome is unknown
  */
 export async function affirmSettlementMediator(
   params: AffirmSettlementMediatorParams,
@@ -116,48 +74,46 @@ export async function affirmSettlementMediator(
     legId,
     assetId,
     amount,
+    accept = true,
     polkadotApi,
-    accountKeys,
+    dart,
     submitTransaction,
     onBuildingProof,
     onSubmitting,
   } = params;
+  const check = legCheck(assetId, amount);
 
-  // Query encrypted leg from chain
-  const encryptedLeg = await queryEncryptedLeg(
+  onBuildingProof?.();
+  const legBytes = await queryEncryptedLegBytes(
     polkadotApi,
     settlementId,
     legId,
   );
-
-  // Generate mediator affirmation proof
-  onBuildingProof?.();
-
-  // Default to true if not specified
-  const accept = params.accept ?? true;
-
-  const affirmationProof = accountKeys.mediatorAffirmationProof(
-    settlementId,
-    legId,
-    encryptedLeg,
+  const { proofHex } = await dart.mediatorAffirmationProof({
+    legRef: legRef(settlementId, legId),
+    legBytes,
     accept,
-    parseInt(assetId, 10),
-    amount ?? null,
-  );
-  const proofBytes = affirmationProof.toBytes();
-
-  // Submit transaction
-  onSubmitting?.();
-  const tx = polkadotApi.tx.confidentialAssets.mediatorAffirmation(proofBytes);
-  const result = await submitTransaction({
-    tx,
-    tag: 'confidentialAssets.mediatorAffirmation',
+    check,
   });
 
-  return {
-    txHash: result.txHash,
-    blockHash: result.blockHash,
-    blockNumber: result.blockNumber,
-    txIndex: result.txIndex,
-  };
+  onSubmitting?.();
+  const tx = polkadotApi.tx.confidentialAssets.mediatorAffirmation(proofHex);
+  const { result, outcome } = await submitWithoutState(
+    () =>
+      submitTransaction({ tx, tag: 'confidentialAssets.mediatorAffirmation' }),
+    polkadotApi,
+  );
+  const chainRecord = recordOf(
+    envelopeOf('mediatorAffirmation', result, polkadotApi),
+    { bytes: hexByteLength(proofHex), count: 1 },
+    [],
+    {
+      call: 'mediatorAffirmation',
+      settlementId,
+      legId,
+      accept,
+      keyIndex: mediatorKeyIndexOf(result.events, polkadotApi),
+    },
+  );
+  return { ...result, outcome, chainRecord };
 }

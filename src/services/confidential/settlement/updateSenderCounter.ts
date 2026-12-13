@@ -1,183 +1,29 @@
 /**
- * Update Sender Counter Service
+ * Update the sender's counter after an executed settlement leg
  *
- * Handles sender counter update after settlement execution
+ * The sender's counter update lowers the counter its affirmation raised.
+ * Shared flow (`runLegStateProof`): restore the state, refuse one whose last outcome is
+ * unknown (`assertSpendable`), build the proof from the on-chain encrypted leg, then submit
+ * with `submitWithPendingState`, which persists the pending state before sending and settles
+ * it with the outcome.
  */
 
-import type { TransactionState } from '@/context/transaction/types';
-import { buildAccountLeafPathWithRoot } from '@/utils/curveTreeQueries';
-import type { ApiPromise } from '@polkadot/api';
-import type { SubmittableExtrinsic } from '@polkadot/api/types';
-import type { EventRecord } from '@polkadot/types/interfaces';
-import type { ISubmittableResult } from '@polkadot/types/types';
-import type { AccountKeys } from '@polymesh/polymesh-dart-wasm';
-import {
-  commitAndExportState,
-  extractAndValidateLeafIndex,
-  restoreAccountAssetState,
-} from '../helpers';
-import { queryEncryptedLeg } from './settlementHelpers';
-
-// ============================================================================
-// Types
-// ============================================================================
-
-export interface UpdateSenderCounterParams {
-  /**
-   * Settlement ID (SettlementRef - 32-byte array as hex string)
-   */
-  settlementId: string;
-  /**
-   * Leg ID (0-indexed)
-   */
-  legId: number;
-  /**
-   * Asset ID involved in the leg
-   */
-  assetId: string;
-  /**
-   * Optional amount for validation (if decrypted beforehand)
-   * If provided, WASM will verify it matches the encrypted leg amount
-   */
-  amount?: string | number | bigint;
-  /**
-   * Base64-encoded account asset state bytes from storage
-   */
-  stateBytes: string;
-  /**
-   * Polkadot API instance
-   */
-  polkadotApi: ApiPromise;
-  /**
-   * The AccountKeys instance for the confidential account.
-   */
-  accountKeys: AccountKeys;
-  /**
-   * Transaction submission function
-   */
-  submitTransaction: (params: {
-    tx: SubmittableExtrinsic<'promise', ISubmittableResult>;
-    tag: string;
-    onStatusChange?: (state: TransactionState) => void;
-  }) => Promise<{
-    txHash: string;
-    blockHash: string;
-    blockNumber: number;
-    txIndex: number;
-    events: EventRecord[];
-  }>;
-  /**
-   * Progress callbacks
-   */
-  onBuildingProof?: () => void;
-  onSubmitting?: () => void;
-}
-
-export interface UpdateSenderCounterResult {
-  /**
-   * Transaction hash
-   */
-  txHash: string;
-  /**
-   * Block hash
-   */
-  blockHash: string;
-  /**
-   * Block number
-   */
-  blockNumber: number;
-  /**
-   * Transaction index
-   */
-  txIndex: number;
-  /**
-   * Updated account asset state bytes (base64)
-   */
-  updatedStateBytes: string;
-  /**
-   * New leaf index from events
-   */
-  newLeafIndex: string;
-}
-
-// ============================================================================
-// Main Function
-// ============================================================================
+import type {
+  LegStateProofParams,
+  SettlementOperationResult,
+} from './settlementHelpers';
+import { runLegStateProof } from './settlementHelpers';
 
 /**
- * Update sender counter after settlement execution
+ * Update the sender's counter after an executed settlement leg
  *
- * @param params - Update parameters
- * @returns Transaction result with updated state
+ * @returns the transaction result and the settled, persisted account state record
+ * @throws StateNotSpendableError before any proof is built if the last outcome is unknown
+ * @throws the refusal error (pending state discarded), TransactionOutcomeUnknownError (record
+ *   flagged `pendingUnknown`) or CommitmentMismatch
  */
 export async function updateSenderCounter(
-  params: UpdateSenderCounterParams,
-): Promise<UpdateSenderCounterResult> {
-  const {
-    settlementId,
-    legId,
-    assetId,
-    amount,
-    stateBytes,
-    polkadotApi,
-    accountKeys,
-    submitTransaction,
-    onBuildingProof,
-    onSubmitting,
-  } = params;
-
-  // Restore account asset state
-  const accountAssetState = restoreAccountAssetState(stateBytes);
-  const currentLeafIndex = accountAssetState.leafIndex();
-
-  // Query encrypted leg from chain
-  const encryptedLeg = await queryEncryptedLeg(
-    polkadotApi,
-    settlementId,
-    legId,
-  );
-
-  // Build account leaf path
-  onBuildingProof?.();
-  const accountLeafPath = await buildAccountLeafPathWithRoot({
-    currentLeafIndex,
-    polkadotApi,
-  });
-
-  // Generate sender counter update proof
-  const updateProof = accountAssetState.senderCounterUpdateProof(
-    accountKeys,
-    accountLeafPath,
-    settlementId,
-    legId,
-    encryptedLeg,
-    parseInt(assetId, 10),
-    amount ?? null,
-  );
-
-  const proofBytes = updateProof.toBytes();
-
-  // Submit transaction
-  onSubmitting?.();
-  const tx = polkadotApi.tx.confidentialAssets.senderUpdateCounter(proofBytes);
-  const result = await submitTransaction({
-    tx,
-    tag: 'confidentialAssets.senderUpdateCounter',
-  });
-
-  // Extract new leaf index and commit state
-  const newLeafIndex = extractAndValidateLeafIndex(result.events, polkadotApi);
-  const updatedStateBytes = commitAndExportState(
-    accountAssetState,
-    newLeafIndex,
-  );
-
-  return {
-    txHash: result.txHash,
-    blockHash: result.blockHash,
-    blockNumber: result.blockNumber,
-    txIndex: result.txIndex,
-    updatedStateBytes,
-    newLeafIndex: newLeafIndex.toString(),
-  };
+  params: LegStateProofParams,
+): Promise<SettlementOperationResult> {
+  return runLegStateProof('senderCounterUpdate', params);
 }
