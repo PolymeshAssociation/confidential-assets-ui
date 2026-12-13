@@ -1,10 +1,23 @@
+import type { CurveTreePathInputs } from '@/workers/dartProtocol';
 import type { ApiPromise } from '@polkadot/api';
+import type { ApiDecoration } from '@polkadot/api/types';
 import {
   AccountLeafPathBuilder,
-  type AssetLeafPath,
-  type AssetLeafPathAndRoot,
   AssetLeafPathBuilder,
-} from '@polymesh/polymesh-dart-wasm';
+} from '@polymesh/dart-wasm';
+
+/**
+ * The leaf indices a path needs: `min` inclusive up to `max` exclusive.
+ * `maxLeafIndex()` is one past the last index, so a `<=` loop reads one leaf
+ * too many.
+ */
+export function leafIndexRange(min: bigint, max: bigint): bigint[] {
+  const indices: bigint[] = [];
+  for (let i = min; i < max; i++) {
+    indices.push(i);
+  }
+  return indices;
+}
 
 /**
  * Parameters for building curve tree leaf path with root
@@ -21,89 +34,105 @@ export interface BuildCurveTreeLeafPathParams {
   polkadotApi: ApiPromise;
 }
 
+/** The part of the two leaf path builders that reading and building a path use. */
+interface LeafPathBuilder {
+  minLeafIndex(): bigint;
+  maxLeafIndex(): bigint;
+  nodeLocations(): Uint8Array[];
+  setLeaf(leafIndex: bigint, leaf?: Uint8Array | null): void;
+  setNodeAtIndex(locationIndex: number, node?: Uint8Array | null): void;
+  setRoot(root: Uint8Array): void;
+  free(): void;
+}
+
 /**
- * Build an account leaf path with root using AccountLeafPathBuilder
+ * Read the account curve tree data a leaf path needs, at the tree's last update: the builder's
+ * arguments, the leaves, the inner nodes and the root. Building the path from them
+ * (`AccountLeafPathBuilder.buildLeafPathWithRoot`) is left to the caller: the first path built
+ * in a wasm instance takes most of a second, so the app builds it in the DART worker
+ * (`DartApi.accountLeafPath`). Constructing a builder here only computes which leaves and nodes
+ * to read.
  *
- * This is a common operation for generating zero-knowledge proofs.
- * It fetches the curve tree data from the blockchain and builds the
- * leaf path required for proof generation.
- *
- * @param params - Parameters for building the leaf path
- * @returns AccountLeafPath with root ready for proof generation
+ * @throws Error if the tree has no root yet, or the root is missing at its block
  */
-export async function buildAccountLeafPathWithRoot(
+export async function readAccountLeafPathInputs(
   params: BuildCurveTreeLeafPathParams,
-) {
+): Promise<CurveTreePathInputs> {
   const { currentLeafIndex, polkadotApi } = params;
 
-  // Fetch last update timestamp and tree height from chain in parallel
-  const [curveTreeLastUpdate, chainHeight] = await Promise.all([
-    polkadotApi.query.confidentialAssets.accountCurveTreeLastUpdate(),
-    polkadotApi.query.confidentialAssets.accountCurveTreeHeight(),
-  ]);
-  const treeHeight = chainHeight.toNumber();
+  const curveTreeLastUpdate =
+    await polkadotApi.query.confidentialAssets.accountCurveTreeLastUpdate();
+  const blockNumber = curveTreeLastUpdate.blockNumber.toNumber();
+  // A tree that was never updated has no root: its last update is block 0, and
+  // a node doesn't keep the state of that block.
+  if (blockNumber === 0) {
+    throw new Error(
+      'Account tree has no root yet (no account registered). Cannot proceed with proof generation.',
+    );
+  }
 
-  // Initialize the leaf path builder
-  const accountLeafPathBuilder = new AccountLeafPathBuilder(
-    currentLeafIndex,
-    treeHeight,
-    curveTreeLastUpdate.blockNumber.toNumber(),
-  );
-
-  // Get the indices and locations we need to query
-  const accountLeafIndices = accountLeafPathBuilder.getLeafIndices();
-  const nodeLocationsPaths = accountLeafPathBuilder.getNodeLocations();
-
-  // Get the API at the historical block
+  // Get the API at the root's block: the tree height, leaves, nodes and root
+  // must all be read at that one block.
   const blockHash = await polkadotApi.rpc.chain.getBlockHash(
     curveTreeLastUpdate.blockNumber,
   );
   const apiAt = await polkadotApi.at(blockHash);
+  const treeHeight = (
+    await apiAt.query.confidentialAssets.accountCurveTreeHeight()
+  ).toNumber();
 
-  // Query the chain for the required leaves using multi query
-  const leafIndicesArray = Array.from(accountLeafIndices);
-  const accountLeavesOptions =
-    await apiAt.query.confidentialAssets.accountLeaves.multi(leafIndicesArray);
+  const builder = new AccountLeafPathBuilder(
+    currentLeafIndex,
+    treeHeight,
+    blockNumber,
+  );
+  try {
+    // Leaves: minLeafIndex() is inclusive, maxLeafIndex() is exclusive.
+    const leafIndices = leafIndexRange(
+      builder.minLeafIndex(),
+      builder.maxLeafIndex(),
+    );
+    const leafOptions =
+      await apiAt.query.confidentialAssets.accountLeaves.multi(leafIndices);
+    const leaves: CurveTreePathInputs['leaves'] = [];
+    leafOptions.forEach((option, i) => {
+      if (option.isSome) {
+        leaves.push({ index: leafIndices[i], bytes: option.unwrap().toU8a() });
+      }
+    });
 
-  // Process the leaf results and add them to the path builder
-  for (let i = 0; i < leafIndicesArray.length; i++) {
-    const index = leafIndicesArray[i];
-    if (accountLeavesOptions[i].isSome) {
-      const leaf = accountLeavesOptions[i].unwrap();
-      accountLeafPathBuilder.setLeaf(index, leaf);
+    // Inner nodes, set by their index in nodeLocations()
+    const nodeOptions =
+      await apiAt.query.confidentialAssets.accountInnerNodes.multi(
+        builder.nodeLocations(),
+      );
+    const nodes: CurveTreePathInputs['nodes'] = [];
+    nodeOptions.forEach((option, i) => {
+      if (option.isSome)
+        nodes.push({ index: i, bytes: option.unwrap().toU8a() });
+    });
+
+    const accountTreeRootOption =
+      await apiAt.query.confidentialAssets.accountCurveTreeRoots(blockNumber);
+    if (accountTreeRootOption.isNone) {
+      throw new Error(
+        'Account tree root not found for the specified block. Cannot proceed with proof generation.',
+      );
     }
+    // The stored record is { root, timestamp }: only the root
+    const root = accountTreeRootOption.unwrap().root.toU8a();
+
+    return {
+      leafIndex: currentLeafIndex,
+      treeHeight,
+      blockNumber,
+      leaves,
+      nodes,
+      root,
+    };
+  } finally {
+    builder.free();
   }
-
-  // Query the chain for the required inner nodes using multi query
-  const nodeLocationsArray = Array.from(nodeLocationsPaths);
-  const accountInnerNodesOptions =
-    await apiAt.query.confidentialAssets.accountInnerNodes.multi(
-      nodeLocationsArray,
-    );
-
-  // Process the node results and add them to the path builder
-  for (let i = 0; i < nodeLocationsArray.length; i++) {
-    if (accountInnerNodesOptions[i].isSome) {
-      const node = accountInnerNodesOptions[i].unwrap().toU8a();
-      accountLeafPathBuilder.setNodeAtIndex(i, node);
-    }
-  }
-
-  // Query the chain for the account tree root
-  const accountTreeRootOption =
-    await apiAt.query.confidentialAssets.accountCurveTreeRoots(
-      curveTreeLastUpdate.blockNumber,
-    );
-  if (accountTreeRootOption.isNone) {
-    throw new Error(
-      'Account tree root not found for the specified block. Cannot proceed with proof generation.',
-    );
-  }
-  const accountTreeRoot = accountTreeRootOption.unwrap().toU8a();
-  accountLeafPathBuilder.setRoot(accountTreeRoot);
-
-  // Build and return the account leaf path with root
-  return accountLeafPathBuilder.buildLeafPathWithRoot();
 }
 
 /**
@@ -137,6 +166,11 @@ export async function getAssetCurveTreeState(
   const assetCurveTreeLastUpdate =
     await polkadotApi.query.confidentialAssets.assetCurveTreeLastUpdate();
   const blockNumber = assetCurveTreeLastUpdate.blockNumber.toNumber();
+  if (blockNumber === 0) {
+    throw new Error(
+      'Asset tree has no root yet (no asset registered). Cannot proceed with proof generation.',
+    );
+  }
 
   // Get the block hash
   const blockHash = await polkadotApi.rpc.chain.getBlockHash(
@@ -159,7 +193,8 @@ export async function getAssetCurveTreeState(
     );
   }
 
-  const root = assetTreeRootOption.unwrap().toU8a();
+  // The stored record is { root, timestamp }: return only the root
+  const root = assetTreeRootOption.unwrap().root.toU8a();
 
   return {
     root,
@@ -191,143 +226,73 @@ export interface BuildAssetLeafPathParams {
   blockHash?: string;
 }
 
-/**
- * Helper to populate an AssetLeafPathBuilder with data from the chain
- */
-async function populateAssetLeafPathBuilder(
-  builder: AssetLeafPathBuilder,
-  polkadotApi: ApiPromise,
-  blockHash: string,
-) {
-  // Get the API at the historical block
-  const apiAt = await polkadotApi.at(blockHash);
-
-  // Get the indices and locations we need to query
-  const assetLeafIndices = builder.getLeafIndices();
-  const nodeLocationsPaths = builder.getNodeLocations();
-
-  // Query the chain for the required leaves using multi query
-  const leafIndicesArray = Array.from(assetLeafIndices);
-  const assetLeavesOptions =
-    await apiAt.query.confidentialAssets.assetLeaves.multi(leafIndicesArray);
-
-  // Process the leaf results and add them to the path builder
-  for (let i = 0; i < leafIndicesArray.length; i++) {
-    const index = leafIndicesArray[i];
-    if (assetLeavesOptions[i].isSome) {
-      const leaf = assetLeavesOptions[i].unwrap();
-      const leafBytes = leaf.toU8a();
-      builder.setLeaf(index, leafBytes);
+/** Reads the leaves and inner nodes `builder` needs, at `apiAt`. */
+async function readAssetLeavesAndNodes(
+  builder: LeafPathBuilder,
+  apiAt: ApiDecoration<'promise'>,
+): Promise<Pick<CurveTreePathInputs, 'leaves' | 'nodes'>> {
+  // Leaves: minLeafIndex() is inclusive, maxLeafIndex() is exclusive.
+  const leafIndices = leafIndexRange(
+    builder.minLeafIndex(),
+    builder.maxLeafIndex(),
+  );
+  const leafOptions =
+    await apiAt.query.confidentialAssets.assetLeaves.multi(leafIndices);
+  const leaves: CurveTreePathInputs['leaves'] = [];
+  leafOptions.forEach((option, i) => {
+    if (option.isSome) {
+      leaves.push({ index: leafIndices[i], bytes: option.unwrap().toU8a() });
     }
-  }
+  });
 
-  // Query the chain for the required inner nodes using multi query
-  const nodeLocationsArray = Array.from(nodeLocationsPaths);
-  const assetInnerNodesOptions =
+  // Inner nodes, set by their index in nodeLocations()
+  const nodeOptions =
     await apiAt.query.confidentialAssets.assetInnerNodes.multi(
-      nodeLocationsArray,
+      builder.nodeLocations(),
     );
-
-  // Process the node results and add them to the path builder
-  for (let i = 0; i < nodeLocationsArray.length; i++) {
-    if (assetInnerNodesOptions[i].isSome) {
-      const node = assetInnerNodesOptions[i].unwrap().toU8a();
-      builder.setNodeAtIndex(i, node);
-    }
-  }
+  const nodes: CurveTreePathInputs['nodes'] = [];
+  nodeOptions.forEach((option, i) => {
+    if (option.isSome) nodes.push({ index: i, bytes: option.unwrap().toU8a() });
+  });
+  return { leaves, nodes };
 }
 
 /**
- * Build an asset leaf path (without root) at a specific block
- *
- * @param params - Parameters for building the leaf path
- * @returns AssetLeafPath
+ * Read the asset curve tree data a leaf path (without root) needs, at a specific block. Building
+ * the path (`AssetLeafPathBuilder.buildLeafPath`) is left to the caller: the app builds it in
+ * the DART worker (`DartApi.assetLeafPath`), see `readAccountLeafPathInputs`.
  */
-export async function buildAssetLeafPath(
+export async function readAssetLeafPathInputs(
   params: BuildAssetLeafPathParams,
-): Promise<AssetLeafPath> {
+): Promise<CurveTreePathInputs> {
   const { currentLeafIndex, polkadotApi, blockNumber } = params;
   let { blockHash } = params;
 
-  // Fetch block hash and/or tree height from chain as needed
-  const treeHeight = (
-    await polkadotApi.query.confidentialAssets.assetCurveTreeHeight()
-  ).toNumber();
   if (!blockHash) {
     const hash = await polkadotApi.rpc.chain.getBlockHash(blockNumber);
     blockHash = hash.toHex();
   }
+  const apiAt = await polkadotApi.at(blockHash);
+  // The height must be read at the same block as the leaves and nodes
+  const treeHeight = (
+    await apiAt.query.confidentialAssets.assetCurveTreeHeight()
+  ).toNumber();
 
-  // Initialize the asset leaf path builder
-  const assetLeafPathBuilder = new AssetLeafPathBuilder(
+  const builder = new AssetLeafPathBuilder(
     currentLeafIndex,
     treeHeight,
     blockNumber,
   );
-
-  await populateAssetLeafPathBuilder(
-    assetLeafPathBuilder,
-    polkadotApi,
-    blockHash,
-  );
-
-  return assetLeafPathBuilder.buildLeafPath();
-}
-
-/**
- * Result from building asset leaf path
- */
-export interface AssetLeafPathResult {
-  /**
-   * Asset leaf path without root (for addAssetPath)
-   */
-  leafPath: AssetLeafPath;
-  /**
-   * Asset leaf path with root (for other operations)
-   */
-  leafPathWithRoot: AssetLeafPathAndRoot;
-}
-
-/**
- * Build an asset leaf path with root using AssetLeafPathBuilder
- *
- * This is a common operation for generating zero-knowledge proofs
- * that require asset curve tree data.
- * It fetches the asset curve tree data from the blockchain and builds the
- * leaf path required for proof generation.
- *
- * @param params - Parameters for building the leaf path
- * @returns Both AssetLeafPath and AssetLeafPathAndRoot for different use cases
- */
-export async function buildAssetLeafPathWithRoot(
-  params: BuildCurveTreeLeafPathParams,
-): Promise<AssetLeafPathResult> {
-  const { currentLeafIndex, polkadotApi } = params;
-
-  // Fetch current state and tree height from chain in parallel
-  const [state, chainHeight] = await Promise.all([
-    getAssetCurveTreeState(polkadotApi),
-    polkadotApi.query.confidentialAssets.assetCurveTreeHeight(),
-  ]);
-  const treeHeight = chainHeight.toNumber();
-
-  // Initialize the asset leaf path builder
-  const assetLeafPathBuilder = new AssetLeafPathBuilder(
-    currentLeafIndex,
-    treeHeight,
-    state.blockNumber,
-  );
-
-  await populateAssetLeafPathBuilder(
-    assetLeafPathBuilder,
-    polkadotApi,
-    state.blockHash,
-  );
-
-  assetLeafPathBuilder.setRoot(state.root);
-
-  return {
-    leafPath: assetLeafPathBuilder.buildLeafPath(),
-    leafPathWithRoot: assetLeafPathBuilder.buildLeafPathWithRoot(),
-  };
+  try {
+    const { leaves, nodes } = await readAssetLeavesAndNodes(builder, apiAt);
+    return {
+      leafIndex: currentLeafIndex,
+      treeHeight,
+      blockNumber,
+      leaves,
+      nodes,
+    };
+  } finally {
+    builder.free();
+  }
 }

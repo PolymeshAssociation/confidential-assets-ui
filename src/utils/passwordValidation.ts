@@ -51,11 +51,14 @@ export function getStrengthPercentage(strength: PasswordStrength): number {
  * Uses k-anonymity model: only first 5 chars of SHA-1 hash are sent
  * @see https://haveibeenpwned.com/API/v3#PwnedPasswords
  */
+/** How long to wait for the breach check service before giving up. */
+export const BREACH_CHECK_TIMEOUT_MS = 10_000;
+
 export async function checkPasswordBreach(
   password: string,
 ): Promise<BreachCheckResult> {
   if (!ENABLE_BREACH_CHECK) {
-    return { isBreached: false, breachCount: 0 };
+    return { isBreached: false, breachCount: 0, disabled: true };
   }
 
   try {
@@ -73,22 +76,47 @@ export async function checkPasswordBreach(
     const prefix = hashUpper.substring(0, 5);
     const suffix = hashUpper.substring(5);
 
-    const response = await fetch(`${HIBP_API_ENDPOINT}${prefix}`, {
-      headers: {
-        'User-Agent': 'Polymesh-Confidential-Asset-UI',
-      },
-    });
+    // A check that hangs must not leave the field "checking" for ever: give up after a while
+    // and report that the check could not run.
+    const controller = new AbortController();
+    const timeoutId = setTimeout(
+      () => controller.abort(),
+      BREACH_CHECK_TIMEOUT_MS,
+    );
+    let ok: boolean;
+    let text = '';
+    try {
+      const response = await fetch(`${HIBP_API_ENDPOINT}${prefix}`, {
+        headers: {
+          'User-Agent': 'Polymesh-Confidential-Asset-UI',
+        },
+        signal: controller.signal,
+      });
+      ok = response.ok;
+      // The body is read under the same timeout
+      if (ok) text = await response.text();
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return {
+          isBreached: false,
+          breachCount: 0,
+          error: 'The breach check service did not answer in time.',
+        };
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
-    if (!response.ok) {
+    if (!ok) {
       // Service unavailable - don't block user
       return {
         isBreached: false,
         breachCount: 0,
-        error: 'Password breach check service unavailable',
+        error: 'The breach check service is unavailable.',
       };
     }
 
-    const text = await response.text();
     const lines = text.split('\n');
     // Check if our hash suffix appears in the response
     for (const line of lines) {
@@ -108,7 +136,7 @@ export async function checkPasswordBreach(
     return {
       isBreached: false,
       breachCount: 0,
-      error: 'Unable to check password breach status',
+      error: 'The breach check service could not be reached.',
     };
   }
 }

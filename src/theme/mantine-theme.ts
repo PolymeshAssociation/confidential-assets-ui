@@ -1,4 +1,7 @@
+import { BADGE_DEFAULTS } from '@/config/uiStyle';
 import {
+  Alert,
+  Badge,
   createTheme,
   defaultVariantColorsResolver,
   parseThemeColor,
@@ -83,6 +86,12 @@ const variantColorResolver: VariantColorsResolver = (input) => {
     };
   }
 
+  // The primary shade (5) makes plain red pale enough that a destructive confirm button
+  // looks disabled: give filled red buttons and badges a full-strength red.
+  if (input.variant === 'filled' && input.color === 'red') {
+    return defaultVariantColorsResolver({ ...input, color: 'red.7' });
+  }
+
   return defaultResolvedColors;
 };
 
@@ -145,51 +154,14 @@ export const polymeshTheme = createTheme({
 
   /** Component-specific customizations */
   components: {
+    Badge: Badge.extend({ defaultProps: BADGE_DEFAULTS }),
+    // Mantine already resolves an Alert's colours as `light`; the default also sets its
+    // `data-variant`, so leaving the prop out renders the same.
+    Alert: Alert.extend({ defaultProps: { variant: 'light' } }),
     Tabs: Tabs.extend({
       classNames: {
         tab: classes.tab,
       },
     }),
   },
-
-  /** Custom properties for app-specific values */
-  other: {
-    // Polymesh-specific spacing
-    headerHeight: 64,
-    sidebarWidth: 260,
-
-    // Asset-specific colors (can reference in components)
-    assetColors: {
-      confidential: 'polyViolet.6',
-      public: 'blue.6',
-      pending: 'yellow.6',
-      failed: 'red.6',
-    },
-
-    // Transaction status colors
-    transactionColors: {
-      success: 'green.6',
-      pending: 'orange.6',
-      failed: 'red.6',
-    },
-  },
 });
-
-// Type augmentation for better TypeScript support
-declare module '@mantine/core' {
-  export interface MantineThemeOther {
-    headerHeight: number;
-    sidebarWidth: number;
-    assetColors: {
-      confidential: string;
-      public: string;
-      pending: string;
-      failed: string;
-    };
-    transactionColors: {
-      success: string;
-      pending: string;
-      failed: string;
-    };
-  }
-}

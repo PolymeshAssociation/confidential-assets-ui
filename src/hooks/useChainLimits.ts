@@ -3,6 +3,7 @@ import {
   MAX_ENCRYPTION_KEYS,
   MAX_MEDIATORS,
 } from '@/constants/assetFields';
+import { assetRootMaxAgeMs } from '@/services/confidential/setAssetFrozen';
 import { useMemo } from 'react';
 import { usePolymesh } from './usePolymesh';
 
@@ -42,6 +43,24 @@ export function useChainLimits(): ChainLimits {
       };
     } catch {
       return FALLBACK_LIMITS;
+    }
+  }, [polkadotApi]);
+}
+
+/**
+ * `confidentialAssets.maxAssetCurveTreeRootAge` in ms: how long a proof built on an asset tree
+ * root stays valid, so how long a freeze or a key change leaves proofs on older roots usable.
+ * null while not connected or when the constant can't be read (no fallback: the copy that
+ * names it is not shown then).
+ */
+export function useAssetRootMaxAgeMs(): number | null {
+  const { polkadotApi } = usePolymesh();
+  return useMemo(() => {
+    if (!polkadotApi) return null;
+    try {
+      return assetRootMaxAgeMs(polkadotApi);
+    } catch {
+      return null;
     }
   }, [polkadotApi]);
 }

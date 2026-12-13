@@ -243,6 +243,3 @@ export const STANDARD_FIELDS = [
   'figi',
   'lei',
 ] as const;
-
-// Combined list of reserved keys (cannot be used as custom field keys)
-export const RESERVED_KEYS = [...STANDARD_FIELDS, ...TEMPLATE_SPECIFIC_FIELDS];

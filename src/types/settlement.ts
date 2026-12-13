@@ -19,15 +19,6 @@ export type SettlementStatus =
   | 'Finalized';
 
 /**
- * Affirmation status for each party in a leg
- */
-export type AffirmationStatus =
-  | 'Pending'
-  | 'Affirmed'
-  | 'Rejected'
-  | 'Finalized';
-
-/**
  * Role in a settlement leg
  */
 export type SettlementRole = 'sender' | 'receiver' | 'mediator' | 'auditor';
@@ -37,20 +28,26 @@ export type SettlementRole = 'sender' | 'receiver' | 'mediator' | 'auditor';
 // ============================================================================
 
 /**
- * Decrypted details of a settlement leg
+ * Decrypted details of a settlement leg, as the account that decrypted it sees them
  */
 export interface SettlementLegDetails {
   legId: number;
   assetId: string;
+  /** Amount in the asset's smallest unit, as a decimal string. Can be `"0"`. */
   amount: string;
-  senderEncryptionKey: string;
-  receiverEncryptionKey: string;
+  /** Sender encryption public key (0x hex), `null` when the leg hides the sender. */
+  senderEncryptionKey: string | null;
+  /** Receiver encryption public key (0x hex), `null` when the leg hides the receiver. */
+  receiverEncryptionKey: string | null;
+  /** The decrypting account's roles in this leg, from the decryption itself. */
+  roles: SettlementRole[];
   /**
-   * Mediator account public keys for this leg (hex), from `confidentialAssets.legMediators`,
-   * or the asset's current mediators when the chain has not recorded leg mediators.
-   * The position in this list is the mediator index used by `legAffirmationStatus`.
+   * The decrypting account's mediator index in this leg, when it mediates it: the index the
+   * chain records its affirmation under (`legAffirmationStatus(ref, legId, { Mediator: i })`).
+   * From the leg (`roleIndex` or `mediatorIndex`), so it holds after the asset's mediators
+   * change.
    */
-  mediators: string[];
+  mediatorIndex?: number;
 }
 
 // ============================================================================
@@ -83,6 +80,11 @@ export interface SettlementRecord {
   genesisHash: string; // Chain genesis hash - scopes record to a specific chain
   roles: SettlementRole[]; // Roles of the account in this settlement
   createdAt: number; // Timestamp when record was created
+  /**
+   * Set when the creating transaction's outcome was unknown (it may or may not have landed).
+   * Cleared once the settlement is found on chain.
+   */
+  outcomeUnknown?: boolean;
 }
 
 // ============================================================================
@@ -127,6 +129,11 @@ export interface SettlementDetailsChainData {
   pendingFinalizations: number;
   legIds: number[];
   legAffirmations: Map<number, LegAffirmationStatus>;
+  /**
+   * Each leg's encrypted bytes as stored on chain (`settlementLegs`, `0x` hex): what anyone
+   * reading the chain sees of the leg.
+   */
+  encryptedLegs: Map<number, string>;
   memo?: string;
 }
 
@@ -136,22 +143,10 @@ export interface SettlementDetailsChainData {
  */
 export type SettlementChainData = Omit<
   SettlementDetailsChainData,
-  'settlementId' | 'legIds'
+  'settlementId' | 'legIds' | 'encryptedLegs'
 > & {
   legCount: number;
 };
-
-/**
- * Complete settlement details with decrypted legs
- */
-export interface SettlementDetails {
-  settlementId: string;
-  status: SettlementStatus;
-  memo?: string;
-  legs: SettlementLegDetails[];
-  createdAt?: number;
-  role?: SettlementRole;
-}
 
 // ============================================================================
 // Batch Decryption Results

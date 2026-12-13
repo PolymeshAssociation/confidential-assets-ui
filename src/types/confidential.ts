@@ -1,102 +1,15 @@
 /**
  * Polymesh Confidential Asset Type Definitions
  *
- * Types for managing Polymesh confidential account keys using WASM.
+ * Types for Polymesh confidential account keys.
  */
 
-import type { AccountKeys } from '@polymesh/polymesh-dart-wasm';
+import type { PublicKeysHex } from '@/workers/dartProtocol';
 
 /**
- * Stored Confidential keys structure
+ * An account's public keys, as `0x` hex (`AccountPublicKeys.toJs()`).
  */
-export interface StoredConfidentialKeys {
-  /** 64-character hexadecimal seed used to generate the AccountKeys */
-  seed: string;
-  /** Version of the storage format for future compatibility */
-  version: number;
-}
-
-/**
- * Public keys for display (both hex and JSON formats)
- */
-export interface ConfidentialAccountPublicKeys {
-  accountPublicKey: {
-    /** 0x-prefixed hex representation */
-    hex: string;
-    /** JSON string from .toJson() */
-    json: string;
-  };
-  encryptionPublicKey: {
-    /** 0x-prefixed hex representation */
-    hex: string;
-    /** JSON string from .toJson() */
-    json: string;
-  };
-}
-
-/**
- * Interface for the Confidential Key Manager
- */
-export interface ConfidentialKeyManager {
-  /**
-   * Initialize the WASM module
-   * Must be called before any other operations
-   */
-  initWasm(): Promise<void>;
-
-  /**
-   * Check if WASM module is initialized
-   */
-  isInitialized(): boolean;
-
-  /**
-   * Generate new random account keys
-   * @returns The seed and public keys
-   */
-  generateKeys(): Promise<{
-    seed: string;
-    publicKeys: ConfidentialAccountPublicKeys;
-  }>;
-
-  /**
-   * Generate account keys from a specific seed (advanced mode)
-   * @param seed - 64-character hex string
-   * @returns The seed and public keys
-   */
-  generateKeysFromSeed(seed: string): Promise<{
-    seed: string;
-    publicKeys: ConfidentialAccountPublicKeys;
-  }>;
-
-  /**
-   * Load account keys from stored seed
-   * @param seed - 64-character hexadecimal seed
-   */
-  loadKeys(seed: string): Promise<void>;
-
-  /**
-   * Get public keys of the currently loaded keys
-   * @returns Public keys in hex and JSON format
-   */
-  getPublicKeys(): Promise<ConfidentialAccountPublicKeys>;
-
-  /**
-   * Get the currently loaded AccountKeys object
-   * @returns The loaded AccountKeys object
-   * @throws ConfidentialError if no keys are loaded
-   */
-  getCurrentKeys(): AccountKeys;
-
-  /**
-   * Clear the currently loaded keys from memory
-   */
-  clearKeys(): void;
-
-  /**
-   * Check if an operation is currently in progress
-   */
-  isOperationInProgress(): boolean;
-}
+export type ConfidentialAccountPublicKeys = PublicKeysHex;
 
 /**
  * Error types that can be thrown by the Confidential key manager

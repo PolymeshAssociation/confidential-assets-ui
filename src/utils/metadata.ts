@@ -189,36 +189,3 @@ export function decodeMetadata(encoded: string): AssetMetadata {
     throw new Error('Invalid metadata format');
   }
 }
-
-/**
- * Validate metadata size (must be under ~8KB)
- */
-export function validateMetadataSize(metadata: AssetMetadata): {
-  valid: boolean;
-  size: number;
-  maxSize: number;
-} {
-  const encoded = encodeMetadata(metadata);
-  const size = new Blob([encoded]).size;
-  const maxSize = 8191; // ~8KB limit
-
-  return {
-    valid: size <= maxSize,
-    size,
-    maxSize,
-  };
-}
-
-/**
- * Get template for a specific asset type
- */
-export function getTemplate(type: AssetTemplateType) {
-  return METADATA_TEMPLATES[type];
-}
-
-/**
- * Get all available templates
- */
-export function getAllTemplates() {
-  return METADATA_TEMPLATES;
-}

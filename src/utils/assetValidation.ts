@@ -7,6 +7,7 @@
 import { STANDARD_FIELDS, TEMPLATE_FIELDS_MAP } from '@/constants/assetFields';
 import type { AssetTemplateType } from '@/types/asset';
 import type { ApiPromise } from '@polkadot/api';
+import { isHex32 } from './hex';
 
 interface CustomField {
   key: string;
@@ -85,7 +86,7 @@ export async function validateEncryptionKeys(
     }
 
     // Basic format check
-    if (!key.match(/^0x[0-9a-fA-F]{64}$/)) {
+    if (!isHex32(key)) {
       setFieldError(
         `${fieldPrefix}.${i}`,
         'Invalid format (must be 0x + 64 hex characters)',

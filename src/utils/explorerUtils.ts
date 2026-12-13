@@ -14,7 +14,7 @@ export interface ExplorerUrlParams {
  * Format extrinsic ID as blockNumber-txIndex
  * @example getExtrinsicId(12345, 2) => "12345-2"
  */
-export function getExtrinsicId(blockNumber: number, txIndex: number): string {
+function getExtrinsicId(blockNumber: number, txIndex: number): string {
   return `${blockNumber}-${txIndex}`;
 }
 
