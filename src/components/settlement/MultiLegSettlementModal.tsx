@@ -1,32 +1,33 @@
-import { TruncatedKey } from '@/components';
-import { AccountKeyInput } from '@/components/settlement';
+import { frozenPickReason } from '@/components/asset-admin/assetAdminView';
+import { ProcessingBody } from '@/components/common/ProcessingBody';
+import { WizardStepper } from '@/components/common/WizardStepper';
+import type { CreateDraftOutput } from '@/context/settlement/types';
 import { useAsset } from '@/hooks/useAsset';
+import { useCompactStepper } from '@/hooks/useCompactStepper';
 import { useConfidentialKey } from '@/hooks/useConfidentialKey';
 import { usePolymesh } from '@/hooks/usePolymesh';
 import { useSettlement } from '@/hooks/useSettlement';
 import { useSettlementFormReset } from '@/hooks/useSettlementFormReset';
-import { formatTokenAmount } from '@/utils/formatNumber';
-import { toSmallestUnit } from '@/utils/tokenAmount';
+import type { ChainRecord } from '@/services/confidential/chainRecord';
+import { SettlementOutcomeUnknownError } from '@/services/confidential/settlement';
+import { getErrorMessage } from '@/utils/error';
+import { with0x, without0x } from '@/utils/hex';
 import {
   ActionIcon,
   Alert,
   Badge,
   Button,
-  Card,
   Group,
   Loader,
   Modal,
-  NumberInput,
   Paper,
   Stack,
-  Stepper,
   Text,
   TextInput,
   Textarea,
 } from '@mantine/core';
 import { useForm } from '@mantine/form';
-
-import { AccountPublicKeys } from '@polymesh/polymesh-dart-wasm';
+import { decodeAddress } from '@polkadot/util-crypto';
 import {
   IconAlertCircle,
   IconCheck,
@@ -34,7 +35,24 @@ import {
   IconTrash,
   IconX,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  DRAFT_CARD,
+  SUBMITTER_FIELD,
+  SUBMITTER_FIELD_LABEL,
+} from './draftCopy';
+import { InstantSettleOffer } from './InstantSettleOffer';
+import { LegPartyKeyInput } from './LegPartyKeyInput';
+import {
+  checkLegAmount,
+  sanitizeAmountInput,
+  stateActionBlockReason,
+} from './settlementForm';
+import { PROCESSING_HINT, stepLabel } from './settlementStatusText';
+import { CreatedStep } from './steps/CreatedStep';
+import { useInstantSettleAction } from './useInstantSettleAction';
+import type { OfferLeg } from './useInstantSettleOffer';
+import { useInstantSettleOffer } from './useInstantSettleOffer';
 
 interface Leg {
   assetId: string;
@@ -60,35 +78,78 @@ interface FormValues {
 interface MultiLegSettlementModalProps {
   opened: boolean;
   onClose: () => void;
+  /**
+   * `draft`: build a draft for proofs from other parties (a submitter field and "Create draft"
+   * in place of the offer and Submit). A transfer form can switch to it from the offer's line.
+   */
+  mode?: 'transfer' | 'draft';
+  /** After "Create draft": the dialog closes and hands the draft over. */
+  onDraftCreated?: (out: CreateDraftOutput) => void;
+}
+
+/** An SS58 address the chain can take, else an error line. */
+function submitterError(value: string): string | null {
+  if (!value.trim()) return 'Name the account that will submit.';
+  try {
+    decodeAddress(value.trim());
+    return null;
+  } catch {
+    return 'Not a valid account address.';
+  }
 }
 
 export function MultiLegSettlementModal({
   opened,
   onClose,
+  mode = 'transfer',
+  onDraftCreated,
 }: MultiLegSettlementModalProps) {
-  const { registeredAssets, getAssetDetails } = useAsset();
+  const { registeredAssets, getAssetDetails, freezeStates, assetDetailsMap } =
+    useAsset();
+  // Who froze a leg's asset: live for owned and registered assets, else as last read.
+  const legFrozenBy = (assetId: string) =>
+    freezeStates.has(assetId)
+      ? freezeStates.get(assetId)
+      : assetDetailsMap.get(assetId)?.frozenBy;
   const { selectedKey } = useConfidentialKey();
-  const { polkadotApi } = usePolymesh();
-  const { createSettlement } = useSettlement();
+  const { polkadotApi, selectedAccount } = usePolymesh();
+  const { createSettlement, createDraft } = useSettlement();
+  const [draftMode, setDraftMode] = useState(mode === 'draft');
+  const [submitter, setSubmitter] = useState(selectedAccount?.address ?? '');
+  const [submitterTouched, setSubmitterTouched] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  // On open: the mode asked for, and the selected wallet account as the default submitter.
+  useEffect(() => {
+    if (!opened) return;
+    setDraftMode(mode === 'draft');
+    setSubmitter(selectedAccount?.address ?? '');
+    setSubmitterTouched(false);
+    setDraftError(null);
+    // Only when the dialog opens: a later account change doesn't overwrite a typed submitter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened, mode]);
 
   const [activeStep, setActiveStep] = useState(0);
+  const { narrow } = useCompactStepper();
   const [isProcessing, setIsProcessing] = useState(false);
   const [progressMessage, setProgressMessage] = useState('');
   const [settlementId, setSettlementId] = useState<string>('');
+  // Set when the create transaction's outcome is unknown.
+  const [unknownRef, setUnknownRef] = useState<string | null>(null);
   const [txHash, setTxHash] = useState<string>('');
   const [blockNumber, setBlockNumber] = useState<number>(0);
+  const [chainRecord, setChainRecord] = useState<ChainRecord | null>(null);
+  // "Settle instantly": its last attempt and result.
+  const instant = useInstantSettleAction();
+  const [unknownInstant, setUnknownInstant] = useState(false);
 
   // Loading states for async validation
   const [validatingAssets, setValidatingAssets] = useState<
     Record<number, boolean>
   >({});
 
-  // Registration warnings: key is `${legIndex}-${field}`, value is warning message or null
-  const [registrationWarnings, setRegistrationWarnings] = useState<
-    Record<string, string | null>
-  >({});
-
   const form = useForm<FormValues>({
+    validateInputOnBlur: true,
     initialValues: {
       legs: [
         {
@@ -111,29 +172,10 @@ export function MultiLegSettlementModal({
           return null;
         },
         amount: (value, values, path) => {
-          if (!value) return 'Amount is required';
-          const amount = parseFloat(value);
-          if (isNaN(amount) || amount <= 0)
-            return 'Amount must be greater than 0';
-
+          if (!value.trim()) return 'Amount is required';
           const index = parseInt(path.split('.')[1]);
           const leg = values.legs[index];
-
-          // Check balance if sender is user
-          if (leg.isSenderUser && leg.assetId) {
-            const asset = registeredAssets.find(
-              (a) => a.assetId === leg.assetId,
-            );
-            if (asset && asset.balance) {
-              const decimals = leg.assetDecimals || 0;
-              const balance =
-                parseFloat(asset.balance) / Math.pow(10, decimals);
-              if (amount > balance) {
-                return `Insufficient balance. Available: ${formatTokenAmount(asset.balance, decimals)}`;
-              }
-            }
-          }
-          return null;
+          return legAmountCheck(leg).error ?? null;
         },
         senderAccountKey: (value, values, path) => {
           if (!value) return 'Sender account key is required';
@@ -142,11 +184,10 @@ export function MultiLegSettlementModal({
           const legIndex = parseInt(path.split('.')[1]);
           const receiverKey = values.legs[legIndex]?.receiverAccountKey;
           if (receiverKey) {
-            const cleanKey = value.startsWith('0x') ? value.slice(2) : value;
-            const cleanReceiverKey = receiverKey.startsWith('0x')
-              ? receiverKey.slice(2)
-              : receiverKey;
-            if (cleanKey.toLowerCase() === cleanReceiverKey.toLowerCase()) {
+            if (
+              without0x(value).toLowerCase() ===
+              without0x(receiverKey).toLowerCase()
+            ) {
               return 'Sender and receiver cannot be the same account';
             }
           }
@@ -159,11 +200,10 @@ export function MultiLegSettlementModal({
           const legIndex = parseInt(path.split('.')[1]);
           const senderKey = values.legs[legIndex]?.senderAccountKey;
           if (senderKey) {
-            const cleanKey = value.startsWith('0x') ? value.slice(2) : value;
-            const cleanSenderKey = senderKey.startsWith('0x')
-              ? senderKey.slice(2)
-              : senderKey;
-            if (cleanKey.toLowerCase() === cleanSenderKey.toLowerCase()) {
+            if (
+              without0x(value).toLowerCase() ===
+              without0x(senderKey).toLowerCase()
+            ) {
               return 'Sender and receiver cannot be the same account';
             }
           }
@@ -172,6 +212,22 @@ export function MultiLegSettlementModal({
       },
     },
   });
+
+  /**
+   * A leg's amount in the smallest unit (exact; 0 is allowed). When the user sends the leg,
+   * their saved state must be spendable and the amount within their balance.
+   */
+  function legAmountCheck(leg: Leg): { value?: bigint; error?: string } {
+    const decimals = leg.assetDecimals ?? 0;
+    if (leg.isSenderUser && leg.assetId) {
+      const asset = registeredAssets.find((a) => a.assetId === leg.assetId);
+      const blocked = stateActionBlockReason(asset?.stateStatus);
+      if (blocked)
+        return { error: `You can't send this asset now: ${blocked}` };
+      return checkLegAmount(leg.amount, decimals, asset?.balance ?? '0');
+    }
+    return checkLegAmount(leg.amount, decimals);
+  }
 
   const {
     values: formValues,
@@ -224,21 +280,6 @@ export function MultiLegSettlementModal({
 
         // Clear amount to avoid decimal mismatch when asset changes
         setFieldValue(`legs.${index}.amount`, '');
-
-        // Revalidate sender/receiver asset registration if they're already filled
-        const leg = formValues.legs[index];
-        if (leg.senderAccountKey && leg.senderEncryptionKey) {
-          const senderKey = leg.senderAccountKey.startsWith('0x')
-            ? leg.senderAccountKey
-            : `0x${leg.senderAccountKey}`;
-          checkAssetRegistration(index, 'sender', senderKey, assetId);
-        }
-        if (leg.receiverAccountKey && leg.receiverEncryptionKey) {
-          const receiverKey = leg.receiverAccountKey.startsWith('0x')
-            ? leg.receiverAccountKey
-            : `0x${leg.receiverAccountKey}`;
-          checkAssetRegistration(index, 'receiver', receiverKey, assetId);
-        }
       }
     } catch (error) {
       console.error('Asset validation error', error);
@@ -248,30 +289,9 @@ export function MultiLegSettlementModal({
     }
   };
 
-  const checkAssetRegistration = async (
-    index: number,
-    field: 'sender' | 'receiver',
-    accountKey: string,
-    assetId: string,
-  ) => {
-    if (!polkadotApi) return;
-    const warningKey = `${index}-${field}`;
-    try {
-      const isRegistered =
-        await polkadotApi.query.confidentialAssets.accountAssetRegistrations(
-          accountKey,
-          parseInt(assetId, 10),
-        );
-      setRegistrationWarnings((prev) => ({
-        ...prev,
-        [warningKey]: isRegistered.isFalse
-          ? `${field === 'sender' ? 'Sender' : 'Receiver'} is not registered for this asset. They will need to register before they can approve the transfer.`
-          : null,
-      }));
-    } catch (e) {
-      console.error('Failed to check asset registration', e);
-    }
-  };
+  /** The warning for a leg party that is not registered for the leg's asset. */
+  const notRegisteredText = (field: 'sender' | 'receiver') =>
+    `${field === 'sender' ? 'Sender' : 'Receiver'} is not registered for this asset. They will need to register before they can approve the transfer.`;
 
   const handleEncryptionKeyChange = (
     index: number,
@@ -284,29 +304,10 @@ export function MultiLegSettlementModal({
     setFieldValue(`legs.${index}.${keyField}`, key);
 
     if (key) {
-      // Check asset registration
-      const assetId = formValues.legs[index].assetId;
-      if (assetId && /^\d+$/.test(assetId)) {
-        const accountKey =
-          field === 'sender'
-            ? formValues.legs[index].senderAccountKey
-            : formValues.legs[index].receiverAccountKey;
-
-        const accountKeyWithPrefix = accountKey.startsWith('0x')
-          ? accountKey
-          : `0x${accountKey}`;
-        checkAssetRegistration(index, field, accountKeyWithPrefix, assetId);
-      }
-
       // Check if user
       const isUser = !!(selectedKey && selectedKey.encryptionPublicKey === key);
       setFieldValue(`legs.${index}.${userField}`, isUser);
     } else {
-      // Clear registration warning when key is removed
-      setRegistrationWarnings((prev) => ({
-        ...prev,
-        [`${index}-${field}`]: null,
-      }));
       setFieldValue(`legs.${index}.${userField}`, false);
     }
   };
@@ -327,6 +328,146 @@ export function MultiLegSettlementModal({
     validateAsset(index, e.target.value);
   };
 
+  /** `0x` + the key, as the services take it (case kept). */
+  const formatKey = (key: string) => with0x(key.trim());
+
+  // "Settle instantly" when every leg's sender, receiver and mediator key is in this browser.
+  const offerLegs = useMemo<OfferLeg[]>(
+    () =>
+      formValues.legs.map((leg) => ({
+        assetId: leg.assetExists ? leg.assetId : '',
+        amount: legAmountCheck(leg).value,
+        senderAccountKey: leg.senderEncryptionKey
+          ? formatKey(leg.senderAccountKey)
+          : undefined,
+        receiverAccountKey: leg.receiverEncryptionKey
+          ? formatKey(leg.receiverAccountKey)
+          : undefined,
+      })),
+    // legAmountCheck reads the registered assets.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [formValues.legs, registeredAssets],
+  );
+  const offer = useInstantSettleOffer(offerLegs);
+  const hasFieldErrors = Object.keys(errors).length > 0;
+
+  /** Flags a leg whose account was not looked up; true when one is missing. */
+  const flagMissingKeys = (): boolean => {
+    let missing = false;
+    formValues.legs.forEach((leg, index) => {
+      if (!leg.senderEncryptionKey) {
+        setFieldError(
+          `legs.${index}.senderAccountKey`,
+          'Account validation required',
+        );
+        missing = true;
+      }
+      if (!leg.receiverEncryptionKey) {
+        setFieldError(
+          `legs.${index}.receiverAccountKey`,
+          'Account validation required',
+        );
+        missing = true;
+      }
+    });
+    return missing;
+  };
+
+  const handleCreateDraft = async () => {
+    setSubmitterTouched(true);
+    const validation = validate();
+    if (validation.hasErrors || submitterError(submitter)) return;
+    if (flagMissingKeys()) return;
+    setDraftError(null);
+    setIsProcessing(true);
+    setProgressMessage('');
+    setActiveStep(1);
+    try {
+      const legsParams = formValues.legs.map((leg) => {
+        const amount = legAmountCheck(leg).value;
+        if (amount === undefined) throw new Error('Invalid amount.');
+        return {
+          assetId: leg.assetId,
+          amount,
+          sender: {
+            accountPublicKey: formatKey(leg.senderAccountKey),
+            encryptionPublicKey: formatKey(leg.senderEncryptionKey!),
+          },
+          receiver: {
+            accountPublicKey: formatKey(leg.receiverAccountKey),
+            encryptionPublicKey: formatKey(leg.receiverEncryptionKey!),
+          },
+        };
+      });
+      const out = await createDraft({
+        legs: legsParams,
+        memo: formValues.memo || undefined,
+        submitter: submitter.trim(),
+        onProgress: setProgressMessage,
+      });
+      setIsProcessing(false);
+      onDraftCreated?.(out);
+      onClose();
+    } catch (err) {
+      console.error('[Settlement drafts] Create failed:', err);
+      setDraftError(getErrorMessage(err));
+      setIsProcessing(false);
+      setActiveStep(0);
+    }
+  };
+
+  const handleSettleInstantly = async () => {
+    const validation = validate();
+    if (validation.hasErrors || offer.status !== 'eligible') return;
+    let legsParams;
+    try {
+      legsParams = formValues.legs.map((leg) => {
+        const amount = legAmountCheck(leg).value;
+        if (amount === undefined) throw new Error('Invalid amount.');
+        return {
+          assetId: leg.assetId,
+          amount,
+          sender: {
+            accountPublicKey: formatKey(leg.senderAccountKey),
+            encryptionPublicKey: formatKey(leg.senderEncryptionKey!),
+          },
+          receiver: {
+            accountPublicKey: formatKey(leg.receiverAccountKey),
+            encryptionPublicKey: formatKey(leg.receiverEncryptionKey!),
+          },
+        };
+      });
+    } catch {
+      return;
+    }
+    await instant.start(
+      { legs: legsParams, memo: formValues.memo || undefined },
+      { nameOf: offer.nameOf, signer: offer.signer },
+      {
+        onStart: () => {
+          setIsProcessing(true);
+          setProgressMessage('');
+          setActiveStep(1);
+        },
+        onProgress: setProgressMessage,
+        onSettled: () => {
+          setIsProcessing(false);
+          setActiveStep(2);
+        },
+        onUnknown: (ref) => {
+          setIsProcessing(false);
+          setUnknownInstant(true);
+          setUnknownRef(ref);
+          setActiveStep(2);
+        },
+        onFailed: () => {
+          setIsProcessing(false);
+          setActiveStep(0);
+        },
+      },
+    );
+  };
+
   const handleSubmit = async () => {
     const validation = validate();
     if (validation.hasErrors) return;
@@ -336,53 +477,27 @@ export function MultiLegSettlementModal({
     }
 
     // Ensure all legs have been validated and have encryption keys
-    let hasMissingKeys = false;
-    formValues.legs.forEach((leg, index) => {
-      if (!leg.senderEncryptionKey) {
-        setFieldError(
-          `legs.${index}.senderAccountKey`,
-          'Account validation required',
-        );
-        hasMissingKeys = true;
-      }
-      if (!leg.receiverEncryptionKey) {
-        setFieldError(
-          `legs.${index}.receiverAccountKey`,
-          'Account validation required',
-        );
-        hasMissingKeys = true;
-      }
-    });
-
-    if (hasMissingKeys) return;
+    if (flagMissingKeys()) return;
 
     setIsProcessing(true);
     setActiveStep(1);
 
     try {
-      // Helper to ensure hex strings have 0x prefix
-      const formatKey = (key: string) =>
-        key.startsWith('0x') ? key : `0x${key}`;
-
-      // Prepare legs
+      // Prepare legs (the provider builds and frees the library key objects)
       const legsParams = formValues.legs.map((leg) => {
-        // Build sender AccountPublicKeys from hex strings
-        const senderPublicKeys = AccountPublicKeys.fromJs({
-          accountPublicKey: formatKey(leg.senderAccountKey),
-          encryptionPublicKey: formatKey(leg.senderEncryptionKey!),
-        });
-
-        // Build receiver AccountPublicKeys from hex strings
-        const receiverPublicKeys = AccountPublicKeys.fromJs({
-          accountPublicKey: formatKey(leg.receiverAccountKey),
-          encryptionPublicKey: formatKey(leg.receiverEncryptionKey!),
-        });
-
+        const amount = legAmountCheck(leg).value;
+        if (amount === undefined) throw new Error('Invalid amount.');
         return {
           assetId: leg.assetId,
-          amount: toSmallestUnit(leg.amount, leg.assetDecimals || 0),
-          senderPublicKeys,
-          receiverPublicKeys,
+          amount,
+          sender: {
+            accountPublicKey: formatKey(leg.senderAccountKey),
+            encryptionPublicKey: formatKey(leg.senderEncryptionKey!),
+          },
+          receiver: {
+            accountPublicKey: formatKey(leg.receiverAccountKey),
+            encryptionPublicKey: formatKey(leg.receiverEncryptionKey!),
+          },
         };
       });
 
@@ -395,10 +510,17 @@ export function MultiLegSettlementModal({
       setSettlementId(result.settlementId);
       setTxHash(result.txHash);
       setBlockNumber(result.blockNumber);
+      setChainRecord(result.chainRecord ?? null);
       setActiveStep(2);
     } catch (error) {
-      console.error('Submission failed', error);
-      setActiveStep(0);
+      if (error instanceof SettlementOutcomeUnknownError) {
+        // The settlement may exist: end here, with no way to submit it again.
+        setUnknownRef(error.settlementRef);
+        setActiveStep(2);
+      } else {
+        // The provider already showed the error; back to step 1 to allow a retry.
+        setActiveStep(0);
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -409,10 +531,17 @@ export function MultiLegSettlementModal({
     reset();
     setActiveStep(0);
     setSettlementId('');
+    setUnknownRef(null);
     setTxHash('');
     setBlockNumber(0);
+    setChainRecord(null);
     setProgressMessage('');
-    setRegistrationWarnings({});
+    setUnknownInstant(false);
+    instant.reset();
+    setDraftMode(mode === 'draft');
+    setSubmitter(selectedAccount?.address ?? '');
+    setSubmitterTouched(false);
+    setDraftError(null);
   });
 
   const handleClose = () => {
@@ -425,23 +554,22 @@ export function MultiLegSettlementModal({
     <Modal
       opened={opened}
       onClose={handleClose}
-      title="Multi-Leg Transfer"
+      title={draftMode ? 'Settlement draft' : 'Multi-leg transfer'}
       size="lg"
       closeOnClickOutside={!isProcessing}
       closeOnEscape={!isProcessing}
     >
-      <Stepper active={activeStep} orientation="vertical">
-        <Stepper.Step
-          label="Configure Legs"
-          description="Define the transfer legs"
+      {/* Horizontal and small, so the form and its submit button fit without scrolling */}
+      <WizardStepper active={activeStep}>
+        <WizardStepper.Step
+          label={narrow ? 'Set up' : 'Configure legs'}
+          description={narrow ? undefined : 'Define the transfer legs'}
         >
           <Stack gap="md" mt="md">
             {formValues.legs.map((leg, index) => (
               <Paper key={index} withBorder p="md" radius="md">
                 <Group justify="space-between" mb="sm">
-                  <Badge size="lg" variant="light">
-                    Leg {index + 1}
-                  </Badge>
+                  <Badge size="lg">Leg {index + 1}</Badge>
                   {formValues.legs.length > 1 && (
                     <ActionIcon
                       color="red"
@@ -491,23 +619,38 @@ export function MultiLegSettlementModal({
                             )}
                           </Text>
                         )}
+                      {leg.assetExists &&
+                        frozenPickReason(legFrozenBy(leg.assetId)) && (
+                          <Text
+                            size="xs"
+                            c="red"
+                            data-testid="frozen-pick-reason"
+                          >
+                            {frozenPickReason(legFrozenBy(leg.assetId))}
+                          </Text>
+                        )}
                     </Stack>
-                    <NumberInput
+                    <TextInput
                       label="Amount"
                       placeholder="0.00"
                       required
-                      min={0}
-                      hideControls
-                      decimalScale={leg.assetDecimals}
+                      inputMode="decimal"
+                      autoComplete="off"
                       disabled={!leg.assetExists}
                       {...getInputProps(`legs.${index}.amount`)}
+                      onChange={(e) =>
+                        setFieldValue(
+                          `legs.${index}.amount`,
+                          sanitizeAmountInput(e.currentTarget.value),
+                        )
+                      }
                     />
                   </Group>
 
                   {/* Sender */}
-                  <AccountKeyInput
+                  <LegPartyKeyInput
                     label="Sender"
-                    placeholder="Sender's Account Public Key (0x...)"
+                    placeholder="Sender's account public key (0x...)"
                     onChange={
                       getInputProps(`legs.${index}.senderAccountKey`).onChange
                     }
@@ -515,25 +658,16 @@ export function MultiLegSettlementModal({
                     onEncryptionKeyChange={(key) =>
                       handleEncryptionKeyChange(index, 'sender', key)
                     }
+                    encryptionKey={leg.senderEncryptionKey}
+                    assetId={leg.assetExists ? leg.assetId : ''}
+                    notRegisteredText={notRegisteredText('sender')}
                     error={errors[`legs.${index}.senderAccountKey`] as string}
                   />
-                  {registrationWarnings[`${index}-sender`] && (
-                    <Alert
-                      icon={<IconAlertCircle size={16} />}
-                      color="yellow"
-                      variant="light"
-                      py="xs"
-                    >
-                      <Text size="sm">
-                        {registrationWarnings[`${index}-sender`]}
-                      </Text>
-                    </Alert>
-                  )}
 
                   {/* Receiver */}
-                  <AccountKeyInput
+                  <LegPartyKeyInput
                     label="Receiver"
-                    placeholder="Receiver's Account Public Key (0x...)"
+                    placeholder="Receiver's account public key (0x...)"
                     onChange={
                       getInputProps(`legs.${index}.receiverAccountKey`).onChange
                     }
@@ -541,20 +675,11 @@ export function MultiLegSettlementModal({
                     onEncryptionKeyChange={(key) =>
                       handleEncryptionKeyChange(index, 'receiver', key)
                     }
+                    encryptionKey={leg.receiverEncryptionKey}
+                    assetId={leg.assetExists ? leg.assetId : ''}
+                    notRegisteredText={notRegisteredText('receiver')}
                     error={errors[`legs.${index}.receiverAccountKey`] as string}
                   />
-                  {registrationWarnings[`${index}-receiver`] && (
-                    <Alert
-                      icon={<IconAlertCircle size={16} />}
-                      color="yellow"
-                      variant="light"
-                      py="xs"
-                    >
-                      <Text size="sm">
-                        {registrationWarnings[`${index}-receiver`]}
-                      </Text>
-                    </Alert>
-                  )}
                 </Stack>
               </Paper>
             ))}
@@ -565,113 +690,112 @@ export function MultiLegSettlementModal({
               onClick={addLeg}
               fullWidth
             >
-              Add Another Leg
+              Add another leg
             </Button>
 
             <Textarea
               label="Memo"
-              placeholder="Optional memo for the settlement"
+              description="Memos are publicly visible on chain"
+              descriptionProps={{ c: 'red' }}
+              placeholder="Optional memo for the transfer"
               {...getInputProps('memo')}
             />
+
+            {draftMode ? (
+              <Stack gap="xs" data-testid="draft-mode">
+                <Text size="sm" c="dimmed">
+                  {DRAFT_CARD}
+                </Text>
+                <TextInput
+                  label={SUBMITTER_FIELD_LABEL}
+                  description={SUBMITTER_FIELD}
+                  placeholder="SS58 address"
+                  required
+                  value={submitter}
+                  onChange={(e) => setSubmitter(e.currentTarget.value)}
+                  onBlur={() => setSubmitterTouched(true)}
+                  error={submitterTouched ? submitterError(submitter) : null}
+                  data-testid="draft-submitter"
+                />
+                {draftError && (
+                  <Alert color="red" icon={<IconAlertCircle size={16} />}>
+                    <Text size="sm">{draftError}</Text>
+                  </Alert>
+                )}
+              </Stack>
+            ) : (
+              <InstantSettleOffer
+                offer={hasFieldErrors ? { status: 'none' } : offer}
+                onSettle={handleSettleInstantly}
+                disabled={isProcessing}
+                notice={instant.notice}
+                onShareDraft={
+                  onDraftCreated ? () => setDraftMode(true) : undefined
+                }
+              />
+            )}
 
             <Group justify="flex-end" mt="md">
               <Button variant="default" onClick={handleClose}>
                 Cancel
               </Button>
-              <Button onClick={handleSubmit} loading={isProcessing}>
-                Submit
-              </Button>
+              {draftMode ? (
+                <Button
+                  onClick={handleCreateDraft}
+                  loading={isProcessing}
+                  data-testid="create-draft"
+                >
+                  Create draft
+                </Button>
+              ) : (
+                <Button onClick={handleSubmit} loading={isProcessing}>
+                  Submit
+                </Button>
+              )}
             </Group>
           </Stack>
-        </Stepper.Step>
+        </WizardStepper.Step>
 
-        <Stepper.Step label="Processing" description="Submitting transaction">
-          <Stack align="center" py={40}>
-            <Loader size="lg" />
-            <Text size="sm" c="dimmed">
-              {progressMessage || 'Processing settlement...'}
-            </Text>
-            <Text size="xs" c="dimmed" ta="center" maw={400}>
-              This may take a moment. Please do not close this window.
-            </Text>
-          </Stack>
-        </Stepper.Step>
+        <WizardStepper.Step
+          label="Processing"
+          description={narrow ? undefined : 'Submitting transaction'}
+        >
+          <ProcessingBody
+            message={
+              progressMessage ||
+              (draftMode ? 'Creating the draft…' : 'Processing transfer...')
+            }
+            hint={PROCESSING_HINT}
+          />
+        </WizardStepper.Step>
 
-        <Stepper.Step label="Complete" description="Settlement created">
-          <Stack align="center" py={40} gap="lg">
-            <IconCheck size={64} color="green" stroke={1.5} />
-            <Text size="lg" fw={500}>
-              Settlement Instruction Created!
-            </Text>
-
-            <Stack gap="md" w="100%">
-              <Card withBorder p="md">
-                <Stack gap="sm">
-                  <Text size="xs" c="dimmed" fw={500} tt="uppercase">
-                    Settlement Details
-                  </Text>
-                  <Stack gap="xs">
-                    <TruncatedKey value={settlementId} label="Settlement ID" />
-                    <Group justify="space-between">
-                      <Text size="sm" c="dimmed">
-                        Legs:
-                      </Text>
-                      <Text size="sm" fw={500}>
-                        {formValues.legs.length}
-                      </Text>
-                    </Group>
-                  </Stack>
-                </Stack>
-              </Card>
-
-              <Card withBorder p="md">
-                <Stack gap="sm">
-                  <Text size="xs" c="dimmed" fw={500} tt="uppercase">
-                    Transaction Details
-                  </Text>
-                  <Stack gap="xs">
-                    <div>
-                      <Text size="xs" c="dimmed" mb={4}>
-                        Transaction Hash
-                      </Text>
-                      <TruncatedKey value={txHash} />
-                    </div>
-                    <Group justify="space-between">
-                      <Text size="sm" c="dimmed">
-                        Block Number:
-                      </Text>
-                      <Text size="sm" fw={500}>
-                        {blockNumber}
-                      </Text>
-                    </Group>
-                  </Stack>
-                </Stack>
-              </Card>
-            </Stack>
-
-            <Alert
-              icon={<IconAlertCircle size={16} />}
-              title="Next Steps"
-              color="blue"
-            >
-              <Stack gap="xs">
-                <Text size="sm">
-                  1. Share the Settlement ID with all counterparties
-                </Text>
-                <Text size="sm">2. All parties can affirm in any order</Text>
-                <Text size="sm">
-                  3. Once all parties have affirmed, the settlement can be
-                  finalized and assets claimed
-                </Text>
-              </Stack>
-            </Alert>
-
-            <Button onClick={handleClose} fullWidth>
-              Close
-            </Button>
-          </Stack>
-        </Stepper.Step>
-      </Stepper>
+        <WizardStepper.Step
+          label={stepLabel(unknownRef ? 'unknown' : 'done', narrow)}
+          description={narrow ? undefined : 'Transfer created'}
+        >
+          <CreatedStep
+            unknownRef={unknownRef}
+            unknownInstant={unknownInstant}
+            instantResult={instant.result}
+            title="Transfer instruction created!"
+            details={{
+              heading: 'Transfer details',
+              idLabel: 'Transfer ID',
+              rows: [{ label: 'Legs:', value: formValues.legs.length }],
+            }}
+            settlementId={settlementId}
+            txHash={txHash}
+            blockNumber={blockNumber}
+            chainRecord={chainRecord}
+            nextSteps={[
+              '1. Share the transfer ID with all counterparties',
+              '2. All parties can affirm in any order',
+              '3. Once all parties have affirmed, the transfer can be finalized and assets claimed',
+            ]}
+            onClose={handleClose}
+          />
+        </WizardStepper.Step>
+      </WizardStepper>
     </Modal>
   );
 }

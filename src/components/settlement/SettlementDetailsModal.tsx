@@ -1,12 +1,10 @@
+import { CopyIconButton } from '@/components/common/CopyIconButton';
 import {
   Accordion,
   ActionIcon,
   Alert,
   Badge,
   Button,
-  CopyButton,
-  Divider,
-  Grid,
   Group,
   Loader,
   Modal,
@@ -17,34 +15,48 @@ import {
 } from '@mantine/core';
 import {
   IconAlertCircle,
-  IconArrowRight,
-  IconCheck,
-  IconClock,
-  IconCopy,
   IconInfoCircle,
   IconLock,
   IconLockOpen,
   IconRefresh,
-  IconX,
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { AssetDetailsDrawer } from '@/components';
-import { TruncatedKey } from '@/components/TruncatedKey';
+import { frozenPickReason } from '@/components/asset-admin/assetAdminView';
+import { AssetDetailsDrawer } from '@/components/AssetDetailsDrawer';
+import { SettlementStatusBadge } from '@/components/status';
+import { legRefusalNotice } from '@/context/settlement/legRefusal';
+import type { LegActionParams } from '@/context/settlement/types';
 import { useAsset } from '@/hooks/useAsset';
 import { useConfidentialKey } from '@/hooks/useConfidentialKey';
+import { useDecryptedLegs } from '@/hooks/useDecryptedLegs';
+import { useLegParties } from '@/hooks/useLegParties';
 import { useNotification } from '@/hooks/useNotification';
 import { usePolymesh } from '@/hooks/usePolymesh';
 import { useSettlement } from '@/hooks/useSettlement';
+import { useStateLocks } from '@/hooks/useStateLocks';
+import {
+  LegProofRefusedError,
+  NotInvolvedInLegError,
+} from '@/services/confidential/settlement';
 import type {
   DecryptedLegResult,
   LegAffirmationStatus,
-  LegStatus,
-  SettlementLegDetails,
-  SettlementRole,
 } from '@/types/settlement';
 import { getErrorMessage, isPasswordEntryCancelled } from '@/utils/error';
-import { fromSmallestUnit } from '@/utils/tokenAmount';
+import { shortenHex } from '@/utils/shortenHex';
+import type {
+  LegActionHandlers,
+  LegNotice,
+  SettlementSummary,
+} from './details/LegActions';
+import type { DecryptedLeg } from './details/LegCard';
+import { LegCard } from './details/LegCard';
+import type { LegParty, PartyActionKind } from './details/partyActions';
+import { legActionId } from './details/partyActions';
+import { IndexerFinalizedLegs } from './IndexerFinalizedLegs';
+import { stateActionBlockReason } from './settlementForm';
+import { finalizationText } from './settlementStatusText';
 
 interface SettlementDetailsModalProps {
   opened: boolean;
@@ -52,11 +64,6 @@ interface SettlementDetailsModalProps {
   settlementId: string;
   initialLegId?: number;
   onAffirmationComplete?: () => void;
-}
-
-interface DecryptedLeg {
-  details: SettlementLegDetails;
-  roles: SettlementRole[];
 }
 
 export function SettlementDetailsModal({
@@ -76,34 +83,67 @@ export function SettlementDetailsModal({
     claimAssets,
     updateSenderCounter,
     revertSenderAffirmation,
+    revertReceiverAffirmation,
+    affirmAndSettleAsSender,
+    affirmAndSettleAsReceiver,
   } = useSettlement();
   const { selectedKey } = useConfidentialKey();
   const { polkadotApi } = usePolymesh();
-  const { getAssetDetails, assetDetailsMap } = useAsset();
+  const {
+    ensureAssetDetails,
+    assetDetailsMap,
+    registeredAssets,
+    freezeStates,
+  } = useAsset();
+  // Who froze a decrypted leg's asset now: live for owned and registered assets, else as last
+  // read. Only for legs this account decrypted (it knows their asset).
+  const legAssetFrozenBy = (assetId: string) =>
+    freezeStates.has(assetId)
+      ? freezeStates.get(assetId)
+      : assetDetailsMap.get(assetId)?.frozenBy;
   const { showSuccess } = useNotification();
 
   // State
   const [isDecrypting, setIsDecrypting] = useState(false);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [availableLegIds, setAvailableLegIds] = useState<number[]>([]);
-  const [decryptedLegs, setDecryptedLegs] = useState<Map<number, DecryptedLeg>>(
-    new Map(),
+  // The decrypted legs: cleared on a lock, another key or none (a one-operation unlock still
+  // shows its own read), and on another transfer or a reopened dialog.
+  const {
+    legs: decryptedLegs,
+    lockedOut: legsLockedOut,
+    screen: legsScreen,
+  } = useDecryptedLegs<DecryptedLeg>(
+    selectedKey?.publicKey ?? null,
+    `${opened}:${settlementId}`,
   );
-  const [failedLegs, setFailedLegs] = useState<Set<number>>(new Set());
+  // Failed legs, with the reason shown to the user.
+  const [failedLegs, setFailedLegs] = useState<Map<number, string>>(new Map());
   const [notInvolvedLegs, setNotInvolvedLegs] = useState<Set<number>>(
     new Set(),
   );
-  const [settlementStatus, setSettlementStatus] = useState<{
-    status: string;
-    pendingAffirmations: number;
-    pendingFinalizations: number;
-  } | null>(null);
+  const [settlementStatus, setSettlementStatus] =
+    useState<SettlementSummary | null>(null);
   const [settlementMemo, setSettlementMemo] = useState<string | null>(null);
   const [legAffirmationStatus, setLegAffirmationStatus] = useState<
     Map<number, LegAffirmationStatus>
   >(new Map());
+  const [encryptedLegs, setEncryptedLegs] = useState<Map<number, string>>(
+    new Map(),
+  );
   const [error, setError] = useState<string | null>(null);
+  // One action at a time from this modal: every action button is disabled while one runs.
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  // A revert that would reject the whole settlement, waiting for the user's confirmation.
+  const [confirmReject, setConfirmReject] = useState<{
+    legId: number;
+    party: LegParty;
+  } | null>(null);
+  // The last refused transaction of each leg.
+  const [legNotices, setLegNotices] = useState<Map<number, LegNotice>>(
+    new Map(),
+  );
+  const isStateLocked = useStateLocks();
   // Set when batch decryption ends without decrypting anything (e.g. the unlock prompt was
   // cancelled). Shows a manual "Decrypt legs" button instead of prompting again.
   const [decryptAllError, setDecryptAllError] = useState<string | null>(null);
@@ -111,6 +151,18 @@ export function SettlementDetailsModal({
   // attempt does not immediately retrigger the unlock prompt.
   const autoDecryptKeyRef = useRef<string | null>(null);
   const [viewAssetId, setViewAssetId] = useState<string | null>(null);
+
+  // Every party key the decrypted legs show: looked up only on the user's click, per leg.
+  const {
+    partyOf,
+    lookUp: lookUpParties,
+    retry: retryPartyLookup,
+  } = useLegParties(
+    [...decryptedLegs.values()].flatMap(({ details }) => [
+      details.senderEncryptionKey,
+      details.receiverEncryptionKey,
+    ]),
+  );
 
   // Load settlement details from chain
   const loadSettlementDetails = useCallback(async () => {
@@ -128,41 +180,42 @@ export function SettlementDetailsModal({
       setSettlementMemo(details.memo || null);
       setAvailableLegIds(details.legIds);
       setLegAffirmationStatus(details.legAffirmations);
+      setEncryptedLegs(details.encryptedLegs);
     } catch (err) {
       console.error('Failed to query settlement details:', err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to load settlement details',
-      );
+      setError(getErrorMessage(err));
     } finally {
       setIsLoadingDetails(false);
     }
   }, [polkadotApi, querySettlementDetails, settlementId]);
 
   // Refresh just the affirmation status (called after actions)
-  const refreshAffirmationStatus = useCallback(async () => {
-    if (!polkadotApi || availableLegIds.length === 0) return;
+  const refreshAffirmationStatus = useCallback(
+    async (notify = true) => {
+      if (!polkadotApi || availableLegIds.length === 0) return;
 
-    try {
-      const details = await querySettlementDetails(settlementId);
-      setLegAffirmationStatus(details.legAffirmations);
-      setSettlementStatus({
-        status: details.status,
-        pendingAffirmations: details.pendingAffirmations,
-        pendingFinalizations: details.pendingFinalizations,
-      });
-      showSuccess('Status refreshed');
-    } catch (err) {
-      console.error('Failed to refresh affirmation status:', err);
-    }
-  }, [
-    polkadotApi,
-    querySettlementDetails,
-    settlementId,
-    availableLegIds,
-    showSuccess,
-  ]);
+      try {
+        const details = await querySettlementDetails(settlementId);
+        setLegAffirmationStatus(details.legAffirmations);
+        setEncryptedLegs(details.encryptedLegs);
+        setSettlementStatus({
+          status: details.status,
+          pendingAffirmations: details.pendingAffirmations,
+          pendingFinalizations: details.pendingFinalizations,
+        });
+        if (notify) showSuccess('Status refreshed');
+      } catch (err) {
+        console.error('Failed to refresh affirmation status:', err);
+      }
+    },
+    [
+      polkadotApi,
+      querySettlementDetails,
+      settlementId,
+      availableLegIds,
+      showSuccess,
+    ],
+  );
 
   // Batch decrypt all legs
   const handleDecryptAllLegs = useCallback(async () => {
@@ -170,31 +223,32 @@ export function SettlementDetailsModal({
 
     setIsDecrypting(true);
     setDecryptAllError(null);
-    setDecryptedLegs(new Map());
-    setFailedLegs(new Set());
+    setFailedLegs(new Map());
     setNotInvolvedLegs(new Set());
+    const token = legsScreen.begin('all');
+    // Legs still loading their asset details when the batch returns.
+    const showing: Promise<void>[] = [];
 
     try {
       await decryptAllLegs({
         settlementId,
-        maxConcurrency: 5,
-        onLegDecrypted: async (result: DecryptedLegResult) => {
+        onLegDecrypted: (result: DecryptedLegResult) => {
+          // Called inside the keyed operation: whether the keys are still held at this step.
+          legsScreen.step(token, result.legId);
           if (result.status === 'success') {
             // Load asset details if needed
-            if (!assetDetailsMap.has(result.leg.assetId)) {
-              await getAssetDetails(result.leg.assetId);
-            }
-
-            setDecryptedLegs((prev) => {
-              const newMap = new Map(prev);
-              newMap.set(result.legId, {
-                details: result.leg,
-                roles: result.roles,
-              });
-              return newMap;
-            });
+            showing.push(
+              ensureAssetDetails([result.leg.assetId]).then(() =>
+                legsScreen.show(token, result.legId, {
+                  details: result.leg,
+                  roles: result.roles,
+                }),
+              ),
+            );
           } else if (result.status === 'failed') {
-            setFailedLegs((prev) => new Set(prev).add(result.legId));
+            setFailedLegs((prev) =>
+              new Map(prev).set(result.legId, result.error),
+            );
           } else if (result.status === 'not-involved') {
             setNotInvolvedLegs((prev) => new Set(prev).add(result.legId));
           }
@@ -208,6 +262,10 @@ export function SettlementDetailsModal({
           : getErrorMessage(err),
       );
     } finally {
+      // The keyed operation is over: a lock from now on is not this read's own.
+      legsScreen.ended(token);
+      await Promise.allSettled(showing);
+      legsScreen.end(token);
       setIsDecrypting(false);
     }
   }, [
@@ -216,8 +274,8 @@ export function SettlementDetailsModal({
     isDecrypting,
     decryptAllLegs,
     settlementId,
-    assetDetailsMap,
-    getAssetDetails,
+    ensureAssetDetails,
+    legsScreen,
   ]);
 
   // Decrypt a specific leg (for retry)
@@ -228,9 +286,9 @@ export function SettlementDetailsModal({
 
       // Remove from failed/not-involved sets
       setFailedLegs((prev) => {
-        const newSet = new Set(prev);
-        newSet.delete(legId);
-        return newSet;
+        const next = new Map(prev);
+        next.delete(legId);
+        return next;
       });
       setNotInvolvedLegs((prev) => {
         const newSet = new Set(prev);
@@ -238,47 +296,64 @@ export function SettlementDetailsModal({
         return newSet;
       });
 
+      const token = legsScreen.begin('one');
+      let result: Awaited<ReturnType<typeof decryptSettlement>>;
       try {
-        const result = await decryptSettlement({
+        // A retry re-reads the decryption bounds (the supply may have grown).
+        result = await decryptSettlement({
           settlementId,
           legId,
+          refreshBounds: true,
+          // Inside the keyed operation, also when it fails: whether the keys are still held,
+          // observed before a one-operation unlock's own lock.
+          atOperationEnd: () => legsScreen.step(token, legId),
         });
-
-        if (!assetDetailsMap.has(result.leg.assetId)) {
-          await getAssetDetails(result.leg.assetId);
+      } catch (err) {
+        // A failed read whose keys were held at its last step keeps the other legs through its
+        // one-operation lock; a lock or a crash before then shows nothing.
+        legsScreen.ended(token);
+        legsScreen.end(token);
+        console.error(`Decryption failed for leg ${legId}:`, err);
+        if (err instanceof NotInvolvedInLegError) {
+          setNotInvolvedLegs((prev) => new Set(prev).add(legId));
+        } else {
+          setFailedLegs((prev) =>
+            new Map(prev).set(legId, getErrorMessage(err)),
+          );
         }
-
-        setDecryptedLegs((prev) => {
-          const newMap = new Map(prev);
-          newMap.set(legId, {
-            details: result.leg,
-            roles: result.roles,
-          });
-          return newMap;
+        return;
+      }
+      legsScreen.ended(token);
+      try {
+        await ensureAssetDetails([result.leg.assetId]);
+        legsScreen.show(token, legId, {
+          details: result.leg,
+          roles: result.roles,
         });
       } catch (err) {
         console.error(`Decryption failed for leg ${legId}:`, err);
-        const errorMsg = err instanceof Error ? err.message : String(err);
-        const isNotInvolved = errorMsg.includes(
-          'You are not involved in this transfer leg',
-        );
-
-        if (isNotInvolved) {
-          setNotInvolvedLegs((prev) => new Set(prev).add(legId));
-        } else {
-          setFailedLegs((prev) => new Set(prev).add(legId));
-        }
+        setFailedLegs((prev) => new Map(prev).set(legId, getErrorMessage(err)));
+      } finally {
+        legsScreen.end(token);
       }
     },
     [
-      assetDetailsMap,
       decryptSettlement,
       decryptedLegs,
-      getAssetDetails,
+      ensureAssetDetails,
       settlementId,
       selectedKey,
+      legsScreen,
     ],
   );
+
+  // Another key or none: what the earlier key's read found goes with its legs.
+  const account = selectedKey?.publicKey ?? null;
+  useEffect(() => {
+    setFailedLegs(new Map());
+    setNotInvolvedLegs(new Set());
+    setLegNotices(new Map());
+  }, [account]);
 
   // Auto-decrypt all available legs once when the modal opens (per settlement and key).
   // A cancelled unlock or a failure leaves the legs undecrypted; retrying here would
@@ -299,25 +374,42 @@ export function SettlementDetailsModal({
 
   useEffect(() => {
     if (opened && polkadotApi) {
-      setDecryptedLegs(new Map());
-      setFailedLegs(new Set());
+      setFailedLegs(new Map());
       setNotInvolvedLegs(new Set());
       setAvailableLegIds([]);
+      setEncryptedLegs(new Map());
       setSettlementStatus(null);
       setError(null);
       setDecryptAllError(null);
       setIsDecrypting(false);
+      setConfirmReject(null);
+      setLegNotices(new Map());
       autoDecryptKeyRef.current = null;
       loadSettlementDetails();
     }
   }, [opened, settlementId, polkadotApi, loadSettlementDetails]);
 
+  const clearLegNotice = (legId: number) =>
+    setLegNotices((prev) => {
+      if (!prev.has(legId)) return prev;
+      const next = new Map(prev);
+      next.delete(legId);
+      return next;
+    });
+
   // Action handlers
-  const handleAction = async <T,>(
+  const handleAction = async <
+    T extends {
+      legId: number;
+    },
+  >(
     actionFn: (params: T) => Promise<void>,
     params: T,
     actionId: string,
   ) => {
+    if (actionLoading !== null) return;
+    clearLegNotice(params.legId);
+    setConfirmReject(null);
     try {
       setActionLoading(actionId);
       await actionFn(params);
@@ -325,125 +417,67 @@ export function SettlementDetailsModal({
       onAffirmationComplete?.();
     } catch (err) {
       console.error('Action failed:', err);
+      if (err instanceof LegProofRefusedError) {
+        const notice = legRefusalNotice(
+          err.kind,
+          err.dispatchError,
+          getErrorMessage(err),
+        );
+        setLegNotices((prev) =>
+          new Map(prev).set(params.legId, {
+            notice,
+            retry: () => void handleAction(actionFn, params, actionId),
+          }),
+        );
+      }
+      // A refusal or an unknown outcome may follow a change on chain: show the current status.
+      await refreshAffirmationStatus(false);
     } finally {
       setActionLoading(null);
     }
   };
 
-  const renderStatusBadge = (status: LegStatus, roleLabel: string) => {
-    const colors: Record<LegStatus, string> = {
-      Pending: 'yellow',
-      Affirmed: 'green',
-      Rejected: 'red',
-      Finalized: 'blue',
-    };
-    const icons: Record<LegStatus, React.ReactNode> = {
-      Pending: <IconClock size={12} />,
-      Affirmed: <IconCheck size={12} />,
-      Rejected: <IconX size={12} />,
-      Finalized: <IconCheck size={12} />,
-    };
-
-    const fullLabels: Record<string, string> = {
-      S: 'Sender',
-      R: 'Receiver',
-      M: 'Mediator',
-    };
-
-    const roleName = roleLabel.startsWith('M')
-      ? `Mediator ${roleLabel.slice(1)}`
-      : fullLabels[roleLabel] || roleLabel;
-
-    return (
-      <Tooltip label={`${roleName}: ${status}`} withinPortal>
-        <Badge
-          size="sm"
-          color={colors[status]}
-          variant="light"
-          leftSection={icons[status]}
-        >
-          {roleLabel}: {status}
-        </Badge>
-      </Tooltip>
-    );
+  // The leg actions, by party: each runs through `handleAction` with its loading ID.
+  const partyRuns: Record<
+    LegParty,
+    Record<PartyActionKind, (params: LegActionParams) => Promise<void>>
+  > = {
+    sender: {
+      affirm: affirmAsSender,
+      instant: affirmAndSettleAsSender,
+      revert: revertSenderAffirmation,
+      finish: updateSenderCounter,
+    },
+    receiver: {
+      affirm: affirmAsReceiver,
+      instant: affirmAndSettleAsReceiver,
+      revert: revertReceiverAffirmation,
+      finish: claimAssets,
+    },
   };
-
-  const renderLegHeader = (legId: number) => {
-    const affirmStatus = legAffirmationStatus.get(legId);
-    const decryptedLeg = decryptedLegs.get(legId);
-    const isFailed = failedLegs.has(legId);
-    const isNotInvolved = notInvolvedLegs.has(legId);
-
-    // Determine user's roles for this leg
-    const userRoles = decryptedLeg?.roles || [];
-    const roleColors: Record<SettlementRole, string> = {
-      sender: 'blue',
-      receiver: 'green',
-      mediator: 'orange',
-      auditor: 'violet',
-    };
-
-    return (
-      <Stack gap="xs" w="100%">
-        <Group gap="xs" wrap="wrap">
-          <Text fw={500} size="sm">
-            Leg {legId}
-          </Text>
-          {userRoles.length > 0 && (
-            <>
-              {userRoles.map((role) => (
-                <Badge
-                  key={role}
-                  size="xs"
-                  color={roleColors[role]}
-                  variant="filled"
-                >
-                  {role === 'sender'
-                    ? 'You: Sender'
-                    : role === 'receiver'
-                      ? 'You: Receiver'
-                      : role === 'mediator'
-                        ? 'You: Mediator'
-                        : 'You: Auditor'}
-                </Badge>
-              ))}
-            </>
-          )}
-          {isFailed && (
-            <Badge size="xs" color="red" variant="filled">
-              Failed
-            </Badge>
-          )}
-          {isNotInvolved && (
-            <Badge size="xs" color="gray" variant="light">
-              Not Involved
-            </Badge>
-          )}
-        </Group>
-
-        {affirmStatus && (
-          <Group gap={6} wrap="wrap">
-            {renderStatusBadge(affirmStatus.sender, 'S')}
-            <IconArrowRight size={14} style={{ opacity: 0.5 }} />
-            {renderStatusBadge(affirmStatus.receiver, 'R')}
-            {affirmStatus.mediators.size > 0 && (
-              <>
-                <Divider orientation="vertical" />
-                <Group gap={4}>
-                  {Array.from(affirmStatus.mediators.entries()).map(
-                    ([idx, status]) => (
-                      <div key={idx}>
-                        {renderStatusBadge(status, `M${idx}`)}
-                      </div>
-                    ),
-                  )}
-                </Group>
-              </>
-            )}
-          </Group>
-        )}
-      </Stack>
-    );
+  const legHandlers: LegActionHandlers = {
+    run: (legId, action) => {
+      const leg = decryptedLegs.get(legId);
+      if (!leg) return;
+      const params: LegActionParams = {
+        settlementId,
+        legId,
+        assetId: leg.details.assetId,
+        amount: leg.details.amount,
+      };
+      const id = legActionId(action, legId);
+      if (action.party === 'mediator') {
+        void handleAction(
+          affirmAsMediator,
+          { ...params, accept: action.accept },
+          id,
+        );
+      } else {
+        void handleAction(partyRuns[action.party][action.kind], params, id);
+      }
+    },
+    askReject: (legId, party) => setConfirmReject({ legId, party }),
+    keep: () => setConfirmReject(null),
   };
 
   return (
@@ -454,21 +488,10 @@ export function SettlementDetailsModal({
         title={
           <Group>
             <Text fw={700} size="lg">
-              Transfer Details
+              Transfer details
             </Text>
             {settlementStatus && (
-              <Badge
-                variant="filled"
-                color={
-                  settlementStatus.status === 'Executed'
-                    ? 'green'
-                    : settlementStatus.status === 'Pending'
-                      ? 'yellow'
-                      : 'gray'
-                }
-              >
-                {settlementStatus.status}
-              </Badge>
+              <SettlementStatusBadge status={settlementStatus.status} />
             )}
           </Group>
         }
@@ -480,7 +503,7 @@ export function SettlementDetailsModal({
           {!selectedKey && (
             <Alert
               icon={<IconAlertCircle size={16} />}
-              title="No Confidential Account Selected"
+              title="No confidential account selected"
               color="red"
               variant="filled"
             >
@@ -496,47 +519,57 @@ export function SettlementDetailsModal({
                   <Text size="xs" c="dimmed">
                     ID:
                   </Text>
-                  <Text size="sm">
-                    {settlementId.substring(0, 8)}...
-                    {settlementId.substring(settlementId.length - 8)}
+                  <Text size="sm" ff="monospace" title={settlementId}>
+                    {shortenHex(settlementId)}
                   </Text>
-                  <CopyButton value={settlementId}>
-                    {({ copied, copy }) => (
-                      <ActionIcon
-                        variant="subtle"
-                        color={copied ? 'teal' : 'gray'}
-                        onClick={copy}
-                        size="xs"
-                      >
-                        {copied ? (
-                          <IconCheck size={14} />
-                        ) : (
-                          <IconCopy size={14} />
-                        )}
-                      </ActionIcon>
-                    )}
-                  </CopyButton>
+                  <CopyIconButton value={settlementId} size="xs" />
                 </Group>
 
                 <Group gap="xs">
                   {settlementStatus &&
                     settlementStatus.pendingAffirmations > 0 && (
-                      <Badge size="sm" color="orange" variant="light">
-                        {settlementStatus.pendingAffirmations} Pending
-                        Affirmation
-                      </Badge>
+                      <Tooltip
+                        label="Affirmations still needed from the senders, receivers and mediators before the transfer can execute"
+                        multiline
+                        w={260}
+                        withinPortal
+                      >
+                        <Badge color="orange">
+                          Awaiting affirmation (
+                          {settlementStatus.pendingAffirmations})
+                        </Badge>
+                      </Tooltip>
                     )}
                   {settlementStatus &&
                     settlementStatus.pendingFinalizations > 0 && (
-                      <Badge size="sm" color="yellow" variant="light">
-                        {settlementStatus.pendingFinalizations} Pending
-                        Finalization
-                      </Badge>
+                      <Tooltip
+                        label={
+                          finalizationText(
+                            settlementStatus.status,
+                            settlementStatus.pendingFinalizations,
+                          ).tooltip
+                        }
+                        multiline
+                        w={260}
+                        withinPortal
+                      >
+                        <Badge color="yellow">
+                          {
+                            finalizationText(
+                              settlementStatus.status,
+                              settlementStatus.pendingFinalizations,
+                            ).badge
+                          }
+                        </Badge>
+                      </Tooltip>
                     )}
                   <Tooltip label="Refresh status">
                     <ActionIcon
                       variant="light"
-                      onClick={() => refreshAffirmationStatus()}
+                      onClick={() => {
+                        setLegNotices(new Map());
+                        void refreshAffirmationStatus();
+                      }}
                       loading={isLoadingDetails}
                       size="sm"
                     >
@@ -560,7 +593,6 @@ export function SettlementDetailsModal({
               icon={<IconAlertCircle size={16} />}
               title="Error"
               color="red"
-              variant="light"
               withCloseButton
               onClose={() => setError(null)}
             >
@@ -584,42 +616,44 @@ export function SettlementDetailsModal({
               )}
             </Group>
 
-            {decryptAllError && !isDecrypting && decryptedLegs.size === 0 && (
-              <Alert
-                icon={<IconLock size={16} />}
-                title="Legs not decrypted"
-                color="yellow"
-                variant="light"
-              >
-                <Group justify="space-between" wrap="nowrap" gap="md">
-                  <Text size="sm">{decryptAllError}</Text>
-                  <Button
-                    variant="default"
-                    size="xs"
-                    leftSection={<IconLockOpen size={14} />}
-                    onClick={() => handleDecryptAllLegs()}
-                    style={{ flexShrink: 0 }}
-                  >
-                    Unlock and decrypt
-                  </Button>
-                </Group>
-              </Alert>
-            )}
+            {(decryptAllError || legsLockedOut) &&
+              !isDecrypting &&
+              decryptedLegs.size === 0 && (
+                <Alert
+                  icon={<IconLock size={16} />}
+                  title="Legs not decrypted"
+                  color="yellow"
+                >
+                  <Group justify="space-between" wrap="nowrap" gap="md">
+                    {decryptAllError && (
+                      <Text size="sm">{decryptAllError}</Text>
+                    )}
+                    <Button
+                      variant="default"
+                      size="xs"
+                      leftSection={<IconLockOpen size={14} />}
+                      onClick={() => handleDecryptAllLegs()}
+                      style={{ flexShrink: 0 }}
+                    >
+                      Unlock and decrypt
+                    </Button>
+                  </Group>
+                </Alert>
+              )}
 
             {/* From v8.2.0 the chain prunes legs, memo and affirmation status at finalization */}
             {!isLoadingDetails &&
               availableLegIds.length === 0 &&
               settlementStatus?.status === 'Finalized' && (
-                <Alert
-                  icon={<IconInfoCircle size={16} />}
-                  color="blue"
-                  variant="light"
-                >
-                  <Text size="sm">
-                    This settlement is finalized. The chain removes its legs
-                    once a settlement is finalized, so they can no longer be
-                    decrypted.
-                  </Text>
+                <Alert icon={<IconInfoCircle size={16} />} color="blue">
+                  <Stack gap="xs">
+                    <Text size="sm">
+                      This settlement is finalized. The chain removes its legs
+                      once a settlement is finalized, so they can no longer be
+                      decrypted from the chain.
+                    </Text>
+                    <IndexerFinalizedLegs settlementId={settlementId} />
+                  </Stack>
                 </Alert>
               )}
 
@@ -630,445 +664,71 @@ export function SettlementDetailsModal({
             >
               {availableLegIds.map((legId) => {
                 const decryptedLeg = decryptedLegs.get(legId);
-                const isFailed = failedLegs.has(legId);
-                const isNotInvolved = notInvolvedLegs.has(legId);
-                const affirmStatus = legAffirmationStatus.get(legId);
-                const asset = decryptedLeg
-                  ? assetDetailsMap.get(decryptedLeg.details.assetId)
-                  : null;
+                const assetId = decryptedLeg?.details.assetId;
 
-                // Find the user's mediator index in this leg. Use the leg's own mediators
-                // (`legMediators`), not the asset's current ones, which can change after the
-                // settlement is created. Mediators are identified by their account public key.
-                const userMediatorIndex =
-                  selectedKey && decryptedLeg
-                    ? decryptedLeg.details.mediators.indexOf(
-                        selectedKey.publicKey,
+                // Actions that spend the account's state need a spendable saved state.
+                const stateBlockReason =
+                  assetId !== undefined
+                    ? stateActionBlockReason(
+                        registeredAssets.find((a) => a.assetId === assetId)
+                          ?.stateStatus,
+                        isStateLocked(selectedKey?.publicKey, assetId),
                       )
-                    : -1;
+                    : undefined;
 
                 return (
-                  <Accordion.Item key={legId} value={legId.toString()}>
-                    <Accordion.Control>
-                      {renderLegHeader(legId)}
-                    </Accordion.Control>
-
-                    <Accordion.Panel>
-                      {decryptedLeg && (
-                        <Stack gap="md">
-                          {/* Asset & Amount */}
-                          <Paper withBorder p="sm">
-                            <Grid align="center">
-                              <Grid.Col span={6}>
-                                <Stack gap={2}>
-                                  <Group gap={4}>
-                                    <Text size="xs" c="dimmed">
-                                      Asset
-                                    </Text>
-                                    <Tooltip label="View Details">
-                                      <ActionIcon
-                                        size={16}
-                                        variant="transparent"
-                                        c="dimmed"
-                                        onClick={() =>
-                                          setViewAssetId(
-                                            decryptedLeg.details.assetId,
-                                          )
-                                        }
-                                        style={{ verticalAlign: 'middle' }}
-                                      >
-                                        <IconInfoCircle size={14} />
-                                      </ActionIcon>
-                                    </Tooltip>
-                                  </Group>
-                                  <Text fw={600}>
-                                    {asset?.name || 'Unknown Asset'}
-                                  </Text>
-                                  <Text size="sm" c="dimmed">
-                                    ID: {decryptedLeg.details.assetId}
-                                  </Text>
-                                </Stack>
-                              </Grid.Col>
-                              <Grid.Col span={6}>
-                                <Stack gap={2} align="flex-end">
-                                  <Text size="xs" c="dimmed">
-                                    Amount
-                                  </Text>
-                                  <Text fw={600} size="md">
-                                    {fromSmallestUnit(
-                                      decryptedLeg.details.amount,
-                                      asset?.decimals ?? 0,
-                                    )}
-                                    <Text span c="dimmed" size="sm" ml={4}>
-                                      {asset?.symbol}
-                                    </Text>
-                                  </Text>
-                                </Stack>
-                              </Grid.Col>
-                            </Grid>
-                          </Paper>
-
-                          {/* Parties */}
-                          <Grid>
-                            <Grid.Col span={6}>
-                              <Paper withBorder p="xs">
-                                <Stack gap={4}>
-                                  <Group justify="space-between">
-                                    <Text size="xs" c="dimmed">
-                                      Sender
-                                    </Text>
-                                    {decryptedLeg.roles.includes('sender') && (
-                                      <Badge size="xs" color="blue">
-                                        You
-                                      </Badge>
-                                    )}
-                                  </Group>
-                                  <TruncatedKey
-                                    value={
-                                      decryptedLeg.details.senderEncryptionKey
-                                    }
-                                    showCopy
-                                  />
-                                </Stack>
-                              </Paper>
-                            </Grid.Col>
-                            <Grid.Col span={6}>
-                              <Paper withBorder p="xs">
-                                <Stack gap={4}>
-                                  <Group justify="space-between">
-                                    <Text size="xs" c="dimmed">
-                                      Receiver
-                                    </Text>
-                                    {decryptedLeg.roles.includes(
-                                      'receiver',
-                                    ) && (
-                                      <Badge size="xs" color="green">
-                                        You
-                                      </Badge>
-                                    )}
-                                  </Group>
-                                  <TruncatedKey
-                                    value={
-                                      decryptedLeg.details.receiverEncryptionKey
-                                    }
-                                    showCopy
-                                  />
-                                </Stack>
-                              </Paper>
-                            </Grid.Col>
-                          </Grid>
-
-                          {/* Auditor indicator - only show if auditor is the ONLY role */}
-                          {decryptedLeg.roles.includes('auditor') &&
-                            decryptedLeg.roles.length === 1 && (
-                              <Alert
-                                icon={<IconInfoCircle size={16} />}
-                                color="violet"
-                                variant="light"
-                              >
-                                <Text size="sm">
-                                  You have auditor access to this leg (view
-                                  only).
-                                </Text>
-                              </Alert>
-                            )}
-
-                          {/* Actions */}
-                          <Stack gap="xs">
-                            {(() => {
-                              // Helper to render action buttons based on role and status
-                              const isSender =
-                                decryptedLeg.roles.includes('sender');
-                              const isReceiver =
-                                decryptedLeg.roles.includes('receiver');
-                              const isMediator =
-                                decryptedLeg.roles.includes('mediator');
-                              const settlementIsPending =
-                                settlementStatus?.status === 'Pending';
-                              const settlementIsRejected =
-                                settlementStatus?.status === 'Rejected';
-                              const settlementIsExecuted =
-                                settlementStatus?.status === 'Executed';
-
-                              const senderStatus = affirmStatus?.sender;
-                              const receiverStatus = affirmStatus?.receiver;
-                              const mediatorStatus =
-                                userMediatorIndex !== -1 && affirmStatus
-                                  ? affirmStatus.mediators.get(
-                                      userMediatorIndex,
-                                    )
-                                  : undefined;
-
-                              const actions = [];
-
-                              // Sender: Affirm when pending
-                              if (
-                                isSender &&
-                                senderStatus === 'Pending' &&
-                                settlementIsPending
-                              ) {
-                                actions.push(
-                                  <Button
-                                    key="sender-affirm"
-                                    color="blue"
-                                    loading={
-                                      actionLoading === `sender-${legId}`
-                                    }
-                                    onClick={() =>
-                                      handleAction(
-                                        affirmAsSender,
-                                        {
-                                          settlementId,
-                                          legId,
-                                          assetId: decryptedLeg.details.assetId,
-                                          amount: decryptedLeg.details.amount,
-                                        },
-                                        `sender-${legId}`,
-                                      )
-                                    }
-                                    fullWidth
-                                  >
-                                    Affirm as Sender
-                                  </Button>,
-                                );
-                              }
-
-                              // Sender: Revert when affirmed and settlement rejected
-                              if (
-                                isSender &&
-                                senderStatus === 'Affirmed' &&
-                                settlementIsRejected
-                              ) {
-                                actions.push(
-                                  <Button
-                                    key="sender-revert"
-                                    color="orange"
-                                    variant="light"
-                                    loading={
-                                      actionLoading === `revert-${legId}`
-                                    }
-                                    onClick={() =>
-                                      handleAction(
-                                        revertSenderAffirmation,
-                                        {
-                                          settlementId,
-                                          legId,
-                                          assetId: decryptedLeg.details.assetId,
-                                          amount: decryptedLeg.details.amount,
-                                        },
-                                        `revert-${legId}`,
-                                      )
-                                    }
-                                    fullWidth
-                                  >
-                                    Revert Affirmation
-                                  </Button>,
-                                );
-                              }
-
-                              // Sender: Update counter when affirmed and settlement executed
-                              if (
-                                isSender &&
-                                senderStatus === 'Affirmed' &&
-                                settlementIsExecuted
-                              ) {
-                                actions.push(
-                                  <Button
-                                    key="sender-update"
-                                    color="blue"
-                                    variant="light"
-                                    loading={
-                                      actionLoading === `update-${legId}`
-                                    }
-                                    onClick={() =>
-                                      handleAction(
-                                        updateSenderCounter,
-                                        {
-                                          settlementId,
-                                          legId,
-                                          assetId: decryptedLeg.details.assetId,
-                                          amount: decryptedLeg.details.amount,
-                                        },
-                                        `update-${legId}`,
-                                      )
-                                    }
-                                    fullWidth
-                                  >
-                                    Update Transaction Counter
-                                  </Button>,
-                                );
-                              }
-
-                              // Receiver: Affirm when pending and sender not rejected
-                              if (
-                                isReceiver &&
-                                receiverStatus === 'Pending' &&
-                                settlementIsPending &&
-                                senderStatus !== 'Rejected'
-                              ) {
-                                actions.push(
-                                  <Button
-                                    key="receiver-affirm"
-                                    color="green"
-                                    loading={
-                                      actionLoading === `receiver-${legId}`
-                                    }
-                                    onClick={() =>
-                                      handleAction(
-                                        affirmAsReceiver,
-                                        {
-                                          settlementId,
-                                          legId,
-                                          assetId: decryptedLeg.details.assetId,
-                                          amount: decryptedLeg.details.amount,
-                                        },
-                                        `receiver-${legId}`,
-                                      )
-                                    }
-                                    fullWidth
-                                  >
-                                    Affirm as Receiver
-                                  </Button>,
-                                );
-                              }
-
-                              // Receiver: Claim when affirmed and settlement executed
-                              if (
-                                isReceiver &&
-                                receiverStatus === 'Affirmed' &&
-                                settlementIsExecuted
-                              ) {
-                                actions.push(
-                                  <Button
-                                    key="receiver-claim"
-                                    color="teal"
-                                    loading={actionLoading === `claim-${legId}`}
-                                    onClick={() =>
-                                      handleAction(
-                                        claimAssets,
-                                        {
-                                          settlementId,
-                                          legId,
-                                          assetId: decryptedLeg.details.assetId,
-                                          amount: decryptedLeg.details.amount,
-                                        },
-                                        `claim-${legId}`,
-                                      )
-                                    }
-                                    fullWidth
-                                  >
-                                    Claim Assets
-                                  </Button>,
-                                );
-                              }
-
-                              // Mediator: Affirm/Reject when pending
-                              if (
-                                isMediator &&
-                                settlementIsPending &&
-                                mediatorStatus === 'Pending'
-                              ) {
-                                actions.push(
-                                  <Group key="mediator-actions" grow>
-                                    <Button
-                                      color="red"
-                                      variant="light"
-                                      loading={
-                                        actionLoading ===
-                                        `mediator-reject-${legId}`
-                                      }
-                                      onClick={() =>
-                                        handleAction(
-                                          affirmAsMediator,
-                                          {
-                                            settlementId,
-                                            legId,
-                                            assetId:
-                                              decryptedLeg.details.assetId,
-                                            amount: decryptedLeg.details.amount,
-                                            accept: false,
-                                          },
-                                          `mediator-reject-${legId}`,
-                                        )
-                                      }
-                                    >
-                                      Reject
-                                    </Button>
-                                    <Button
-                                      color="blue"
-                                      loading={
-                                        actionLoading ===
-                                        `mediator-affirm-${legId}`
-                                      }
-                                      onClick={() =>
-                                        handleAction(
-                                          affirmAsMediator,
-                                          {
-                                            settlementId,
-                                            legId,
-                                            assetId:
-                                              decryptedLeg.details.assetId,
-                                            amount: decryptedLeg.details.amount,
-                                            accept: true,
-                                          },
-                                          `mediator-affirm-${legId}`,
-                                        )
-                                      }
-                                    >
-                                      Affirm as Mediator
-                                    </Button>
-                                  </Group>,
-                                );
-                              }
-
-                              return actions;
-                            })()}
-                          </Stack>
-                        </Stack>
-                      )}
-
-                      {isDecrypting && (
-                        <Group justify="center" p="xl">
-                          <Loader size="sm" />
-                          <Text size="sm" c="dimmed">
-                            Decrypting leg details...
-                          </Text>
-                        </Group>
-                      )}
-
-                      {isFailed && (
-                        <Alert
-                          icon={<IconLock size={16} />}
-                          title="Decryption Failed"
-                          color="red"
-                          variant="light"
-                        >
-                          Failed to decrypt this leg.
-                          {selectedKey && (
-                            <Button
-                              variant="subtle"
-                              size="xs"
-                              mt="sm"
-                              onClick={() => handleDecryptLeg(legId)}
-                            >
-                              Retry Decryption
-                            </Button>
-                          )}
-                        </Alert>
-                      )}
-
-                      {isNotInvolved && (
-                        <Alert
-                          icon={<IconInfoCircle size={16} />}
-                          title="Not Involved"
-                          color="gray"
-                          variant="light"
-                        >
-                          You are not a party to this leg.
-                        </Alert>
-                      )}
-                    </Accordion.Panel>
-                  </Accordion.Item>
+                  <LegCard
+                    key={legId}
+                    settlementId={settlementId}
+                    legId={legId}
+                    legCount={availableLegIds.length}
+                    settlement={settlementStatus}
+                    memo={settlementMemo}
+                    affirmStatus={legAffirmationStatus.get(legId)}
+                    encryptedLeg={encryptedLegs.get(legId)}
+                    decrypted={decryptedLeg}
+                    failedReason={failedLegs.get(legId)}
+                    notInvolved={notInvolvedLegs.has(legId)}
+                    isDecrypting={isDecrypting}
+                    asset={
+                      assetId !== undefined
+                        ? assetDetailsMap.get(assetId)
+                        : undefined
+                    }
+                    frozen={
+                      assetId !== undefined &&
+                      !!frozenPickReason(legAssetFrozenBy(assetId))
+                    }
+                    partyOf={partyOf}
+                    onRetryLookup={retryPartyLookup}
+                    onLookUpParties={() =>
+                      decryptedLeg &&
+                      lookUpParties([
+                        decryptedLeg.details.senderEncryptionKey,
+                        decryptedLeg.details.receiverEncryptionKey,
+                      ])
+                    }
+                    onViewAsset={setViewAssetId}
+                    onRetryDecrypt={
+                      selectedKey ? () => handleDecryptLeg(legId) : undefined
+                    }
+                    actions={{
+                      // The account's mediator index in this leg comes from the decryption (the
+                      // leg's own mediator list), so it holds after the asset's mediators
+                      // change. It is the `Mediator(i)` of `legAffirmationStatus`.
+                      mediatorIndex: selectedKey
+                        ? decryptedLeg?.details.mediatorIndex
+                        : undefined,
+                      notice: legNotices.get(legId),
+                      actionLoading,
+                      stateBlockReason,
+                      confirmRejectParty:
+                        confirmReject?.legId === legId
+                          ? confirmReject.party
+                          : undefined,
+                      handlers: legHandlers,
+                    }}
+                  />
                 );
               })}
             </Accordion>
