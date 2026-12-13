@@ -6,7 +6,7 @@ date
 echo "Replacing environment variable placeholders..."
 
 cat /srv/env.var.list | \
-    xargs -I{} bash -c "grep -rl '__{}__' /usr/share/nginx/html | xargs --no-run-if-empty sed -i 's/__{}__/\${{}}}/g'"
+    xargs -I{} bash -c "grep -rl '__{}__' /usr/share/nginx/html | xargs --no-run-if-empty sed -i 's/__{}__/\${{}}/g'"
 
 date
 echo "Finished replacing environment variable placeholders"

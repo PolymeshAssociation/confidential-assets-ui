@@ -30,8 +30,12 @@ export default defineConfig(({ mode }) => ({
       '@': '/src',
     },
   },
+  build: {
+    target: 'esnext',
+  },
+  worker: { format: 'es' },
   optimizeDeps: {
     include: ['@polymeshassociation/polymesh-sdk'],
-    exclude: ['@polymesh/polymesh-dart-wasm'],
+    exclude: ['@polymesh/dart-wasm'],
   },
 }));

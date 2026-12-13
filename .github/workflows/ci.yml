@@ -40,3 +40,6 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: No dev-only signer in the build
+        run: pnpm check:no-dev-signer
