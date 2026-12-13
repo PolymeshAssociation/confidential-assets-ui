@@ -8,14 +8,17 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:gh": "tsc -b && vite build --mode github",
+    "check:no-dev-signer": "node scripts/check-no-dev-signer.mjs",
     "lint": "eslint .",
     "typecheck": "tsc -b --noEmit --pretty false",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:chain": "vitest run --config vitest.chain.config.ts",
+    "test:chain:changed": "vitest run --config vitest.chain.config.ts --changed"
   },
   "dependencies": {
-    "@apollo/client": "^4.0.9",
     "@mantine/code-highlight": "^8.3.7",
     "@mantine/core": "^8.3.7",
     "@mantine/dates": "^8.3.7",
@@ -26,12 +29,11 @@
     "@polkadot/ui-shared": "^3.16.7",
     "@polkadot/util": "13.5.9",
     "@polkadot/util-crypto": "13.5.9",
-    "@polymesh/polymesh-dart-wasm": "file:./local_packages/polymesh-dart-wasm",
+    "@polymesh/dart-wasm": "~1.0.0-beta.1",
     "@polymeshassociation/browser-extension-signing-manager": "^2.5.0",
-    "@polymeshassociation/polymesh-sdk": "^31.0.0",
+    "@polymeshassociation/polymesh-sdk": "32.0.0-beta.4",
     "@tabler/icons-react": "^3.35.0",
     "dayjs": "^1.11.19",
-    "graphql": "^16.12.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "react-router-dom": "^7.9.5"
@@ -41,7 +43,7 @@
     "@polkadot/api": "16.5.2",
     "@polkadot/types": "16.5.2",
     "@polkadot/types-codec": "16.5.2",
-    "@polymeshassociation/polymesh-types": "^7.8.0",
+    "@polymeshassociation/polymesh-types": "^7.9.0",
     "@types/node": "^24.6.0",
     "@types/react": "^19.1.16",
     "@types/react-dom": "^19.1.9",
@@ -59,7 +61,8 @@
     "vite-plugin-svgr": "^4.5.0",
     "vite-plugin-top-level-await": "^1.6.0",
     "vite-plugin-wasm": "^3.5.0",
-    "vite-tsconfig-paths": "^5.1.4"
+    "vite-tsconfig-paths": "^5.1.4",
+    "vitest": "^5.1.2"
   },
   "packageManager": "pnpm@11.4.0"
 }
