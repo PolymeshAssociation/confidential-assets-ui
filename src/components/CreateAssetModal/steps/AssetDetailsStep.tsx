@@ -65,21 +65,21 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
         data={[
           {
             value: 'basic',
-            label: 'Digital Asset / Token - General purpose',
+            label: 'Digital asset / token - general purpose',
           },
-          { value: 'currency', label: 'Currency - Stablecoins & CBDCs' },
-          { value: 'equity', label: 'Equity - Stocks & Shares' },
-          { value: 'debt', label: 'Debt - Bonds & Loans' },
-          { value: 'fund', label: 'Fund - Investment Funds' },
-          { value: 'commodity', label: 'Commodity - Physical Assets' },
-          { value: 'real-estate', label: 'Real Estate - Property' },
+          { value: 'currency', label: 'Currency - stablecoins & CBDCs' },
+          { value: 'equity', label: 'Equity - stocks & shares' },
+          { value: 'debt', label: 'Debt - bonds & loans' },
+          { value: 'fund', label: 'Fund - investment funds' },
+          { value: 'commodity', label: 'Commodity - physical assets' },
+          { value: 'real-estate', label: 'Real estate - property' },
           {
             value: 'derivative',
-            label: 'Derivative - Options & Futures',
+            label: 'Derivative - options & futures',
           },
-          { value: 'structured-product', label: 'Structured Product' },
-          { value: 'credit-entitlement', label: 'Credit / Entitlement' },
-          { value: 'custom', label: 'Custom - Flexible' },
+          { value: 'structured-product', label: 'Structured product' },
+          { value: 'credit-entitlement', label: 'Credit / entitlement' },
+          { value: 'custom', label: 'Custom - flexible' },
         ]}
         {...getInputProps('template')}
         onChange={handleTemplateChange}
@@ -100,7 +100,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
                 : undefined
             }
           >
-            General Details
+            General details
           </Accordion.Control>
           <Accordion.Panel>
             {/* Asset Type (Broad Category) */}
@@ -109,7 +109,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
               readOnly={values.template !== 'custom'}
               {...textInputProps({
                 key: 'assetType',
-                label: 'Asset Type',
+                label: 'Asset type',
                 placeholder: 'e.g. Equity, Debt',
               })}
             />
@@ -120,7 +120,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
                 mt="sm"
                 {...textInputProps({
                   key: 'assetSubType',
-                  label: 'Asset Sub-Type',
+                  label: 'Asset sub-type',
                   placeholder: 'e.g. Convertible Note',
                 })}
               />
@@ -129,7 +129,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
                 mt="sm"
                 {...autocompleteProps({
                   key: 'assetSubType',
-                  label: 'Asset Sub-Type',
+                  label: 'Asset sub-type',
                   placeholder: 'Select or type specific asset type',
                   data:
                     METADATA_TEMPLATES[values.template as AssetTemplateType]
@@ -195,7 +195,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
 
         {/* 3. Financial Identifiers */}
         <Accordion.Item value="financial-identifiers">
-          <Accordion.Control>Financial Identifiers</Accordion.Control>
+          <Accordion.Control>Financial identifiers</Accordion.Control>
           <Accordion.Panel>
             <Group grow>
               <TextInput
@@ -250,7 +250,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
 
         {/* 4. Additional Information */}
         <Accordion.Item value="additional-info">
-          <Accordion.Control>Additional Information</Accordion.Control>
+          <Accordion.Control>Additional information</Accordion.Control>
           <Accordion.Panel>
             <Group grow>
               <TextInput
@@ -264,7 +264,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
                 {...textInputProps({
                   key: 'issuer',
                   label: 'Issuer',
-                  placeholder: 'Legal Entity Name',
+                  placeholder: 'Legal entity name',
                 })}
               />
             </Group>
@@ -273,7 +273,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
               {...textInputProps({
                 key: 'metadataUri',
                 label: 'Metadata URI',
-                placeholder: 'https://... (Link to off-chain data)',
+                placeholder: 'https://... (link to off-chain data)',
               })}
             />
             <TextInput
@@ -288,8 +288,8 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
               mt="xs"
               {...textInputProps({
                 key: 'issuerIdentifier',
-                label: 'Issuer Identifier',
-                placeholder: 'Registration Number',
+                label: 'Issuer identifier',
+                placeholder: 'Registration number',
               })}
             />
           </Accordion.Panel>
@@ -307,7 +307,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
                 : undefined
             }
           >
-            Custom Fields
+            Custom fields
           </Accordion.Control>
           <Accordion.Panel>
             <Stack gap="xs">
@@ -354,7 +354,7 @@ export function AssetDetailsStep({ form }: AssetDetailsStepProps) {
                   insertListItem('customFields', { key: '', value: '' })
                 }
               >
-                Add Custom Field
+                Add custom field
               </Button>
             </Stack>
           </Accordion.Panel>

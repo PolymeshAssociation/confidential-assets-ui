@@ -4,6 +4,8 @@
  * Main page for creating, viewing, and managing confidential assets
  */
 
+import { RECOVER_TOOLTIP } from '@/components/recovery/recoveryCopy';
+
 import {
   AssetCard,
   AssetDetailsDrawer,
@@ -13,24 +15,42 @@ import {
   RegisterAssetModal,
   RegisterByAssetIdModal,
 } from '@/components';
+import {
+  ListHeader,
+  ListToolbar,
+  ViewModeSwitch,
+  type FilterSection,
+  type SortControlsProps,
+} from '@/components/ListToolbar';
+import {
+  assetTypesOf,
+  filterAssets,
+  sortAssets,
+  type AssetSortField,
+} from '@/components/assetList';
+import { confirmAction } from '@/components/common/confirmAction';
+import { AssetBrowser } from '@/components/indexer/AssetBrowser';
+import { RecoveryModal } from '@/components/recovery/RecoveryModal';
+import { useWithdrawHandedOver } from '@/components/settlement/draft/useWithdrawHandedOver';
+import { STATE_IN_USE_MESSAGE } from '@/components/settlement/settlementForm';
 import { useAsset } from '@/hooks/useAsset';
+import { useBlockTimeMs } from '@/hooks/useBlockTimeMs';
 import { useConfidentialKey } from '@/hooks/useConfidentialKey';
+import { useListSort } from '@/hooks/useListSort';
+import { useStateLocks } from '@/hooks/useStateLocks';
+import { accountStateMessage } from '@/services/confidential/helpers';
 import type { AssetDetails, DisplayAsset } from '@/types/asset';
-import { formatTokenAmount } from '@/utils/formatNumber';
+import { getErrorMessage } from '@/utils/error';
+import { toggleItem } from '@/utils/listItems';
+import { formatAmount } from '@/utils/tokenAmount';
 import {
   ActionIcon,
   Alert,
-  Badge,
   Button,
   Card,
-  Checkbox,
   Container,
-  Divider,
   Group,
   LoadingOverlay,
-  Menu,
-  SegmentedControl,
-  Select,
   SimpleGrid,
   Stack,
   Tabs,
@@ -38,21 +58,43 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
+import { notifications } from '@mantine/notifications';
 import {
   IconAlertCircle,
+  IconArrowBackUp,
   IconBriefcase,
   IconCoin,
   IconCoins,
   IconFilter,
-  IconLayoutGrid,
-  IconList,
   IconPlus,
   IconRefresh,
-  IconSortAscending,
-  IconSortDescending,
-  IconX,
+  IconRestore,
+  IconTrash,
+  IconWorldSearch,
 } from '@tabler/icons-react';
 import { useMemo, useState } from 'react';
+
+const VIEW_MODES = ['grid', 'list'] as const;
+const HELD_SORT_OPTIONS: { value: AssetSortField; label: string }[] = [
+  { value: 'name', label: 'Name' },
+  { value: 'symbol', label: 'Symbol' },
+  { value: 'balance', label: 'Balance' },
+  { value: 'type', label: 'Type' },
+];
+const CREATED_SORT_OPTIONS: { value: AssetSortField; label: string }[] = [
+  { value: 'name', label: 'Name' },
+  { value: 'symbol', label: 'Symbol' },
+  { value: 'totalSupply', label: 'Total supply' },
+  { value: 'type', label: 'Type' },
+];
+
+/** Row statuses that recovery can fix. */
+const RECOVERABLE: ReadonlySet<string> = new Set([
+  'missing',
+  'unsupported',
+  'unreadable',
+  'stale',
+]);
 
 export function AssetManagementPage() {
   const {
@@ -65,9 +107,20 @@ export function AssetManagementPage() {
     error,
     refreshOwnedAssets,
     refreshRegisteredAssets,
+    removeAccountState,
+    stateHealth,
+    checkingStateHealth,
+    checkStateHealth,
   } = useAsset();
+  const blockTimeMs = useBlockTimeMs();
   const { selectedKey } = useConfidentialKey();
+  const withdrawHandedOver = useWithdrawHandedOver();
+  const isStateLocked = useStateLocks();
   const [activeTab, setActiveTab] = useState<string | null>('registered');
+  const registeredAssetIdSet = useMemo(
+    () => new Set(registeredAssets.map((a) => a.assetId)),
+    [registeredAssets],
+  );
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
   // Modal states
@@ -82,6 +135,8 @@ export function AssetManagementPage() {
       assetId: string;
       assetName?: string;
     } | null>(null);
+  /** The assets the recovery dialog is open for. */
+  const [recoverIds, setRecoverIds] = useState<string[] | null>(null);
   const [selectedAssetForMinting, setSelectedAssetForMinting] = useState<{
     assetId: string;
     assetName?: string;
@@ -95,171 +150,223 @@ export function AssetManagementPage() {
   // Filter and sort state
   const [hideZeroBalances, setHideZeroBalances] = useState(false);
   const [assetTypeFilter, setAssetTypeFilter] = useState<string[]>([]);
-  const [sortField, setSortField] = useState<
-    'name' | 'symbol' | 'balance' | 'totalSupply' | 'type'
-  >('name');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+  const sort = useListSort<AssetSortField>('name', 'asc');
 
   const handleViewDetails = (assetId: string) => {
     setSelectedAssetId(assetId);
     setDetailsDrawerOpened(true);
   };
 
+  /** Registered assets whose state recovery can fix, for "Recover all". */
+  const recoverableIds = registeredAssets
+    .filter((a) => a.stateStatus && RECOVERABLE.has(a.stateStatus))
+    .map((a) => a.assetId);
+
   const mapAssetForDisplay = (
     asset: AssetDetails,
     isRegistered: boolean = false,
-  ): DisplayAsset => ({
-    name: asset.name || `Asset ${asset.assetId}`,
-    symbol: asset.symbol || 'Unknown',
-    balance:
-      asset.balance !== undefined
-        ? formatTokenAmount(asset.balance, asset.decimals ?? 0)
-        : undefined,
-    totalSupply: formatTokenAmount(asset.totalSupply, asset.decimals ?? 0),
-    id: asset.assetId,
-    decimals: asset.decimals,
-    assetType: asset.metadata?.assetType,
-    assetSubType: asset.metadata?.assetSubType,
-    isRegistered,
-  });
-
-  // Toggle sort for table headers
-  const handleSort = (field: string) => {
-    const sortFieldToUse = field as
-      | 'name'
-      | 'symbol'
-      | 'balance'
-      | 'totalSupply'
-      | 'type';
-
-    if (sortField === sortFieldToUse) {
-      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortField(sortFieldToUse);
-      setSortDirection('asc');
-    }
+  ): DisplayAsset => {
+    // While the last outcome is unknown the saved balance may be out of date, and a stale
+    // state's balance is: show neither as current.
+    const balanceNote =
+      asset.stateStatus === 'pendingUnknown'
+        ? ('Pending' as const)
+        : asset.stateStatus === 'stale'
+          ? ('Unknown' as const)
+          : undefined;
+    return {
+      name: asset.name || `Asset ${asset.assetId}`,
+      symbol: asset.symbol || 'Unknown',
+      balance:
+        asset.balance !== undefined && !balanceNote
+          ? formatAmount(BigInt(asset.balance), asset.decimals ?? 0)
+          : undefined,
+      ...(balanceNote ? { balanceNote } : {}),
+      totalSupply: formatAmount(asset.totalSupply, asset.decimals ?? 0),
+      id: asset.assetId,
+      decimals: asset.decimals,
+      assetType: asset.metadata?.assetType,
+      assetSubType: asset.metadata?.assetSubType,
+      isRegistered,
+      stateStatus: asset.stateStatus,
+      canRegisterAgain: asset.canRegisterAgain,
+      ...(asset.handedOver ? { handedOver: asset.handedOver } : {}),
+      ...(isRegistered
+        ? {
+            stateHealth: stateHealth.get(asset.assetId),
+            checkingStateHealth: checkingStateHealth.has(asset.assetId),
+          }
+        : {}),
+    };
   };
 
-  // Get unique asset types from all assets
-  const getUniqueAssetTypes = (assets: AssetDetails[]) => {
-    const types = new Set<string>();
-    assets.forEach((asset) => {
-      if (asset.metadata?.assetType) {
-        types.add(asset.metadata.assetType);
-      } else {
-        types.add('No Type');
-      }
+  // Delete a local account state record after the user confirms.
+  const confirmRemoveState = (asset: DisplayAsset) => {
+    const pending = asset.stateStatus === 'pendingUnknown';
+    confirmAction({
+      title: `Remove the saved state of ${asset.name}?`,
+      body: (
+        <Stack gap="xs">
+          <Text size="sm">
+            This deletes this device's saved account state for asset {asset.id}.
+            The registration on chain is not affected. Without a saved state,
+            the balance can't be shown or spent until it is recovered from your
+            key and the chain (Recover).
+          </Text>
+          {pending && (
+            <Text size="sm" c="red.7" fw={500}>
+              The last transaction for this asset may have landed and is still
+              being checked. If you remove the state, recovery rebuilds it from
+              the chain, but an update this device still holds and that never
+              landed is lost.
+            </Text>
+          )}
+        </Stack>
+      ),
+      confirmLabel: 'Remove',
+      confirmColor: 'red',
+      onConfirm: () => {
+        removeAccountState(asset.id).catch((err: unknown) => {
+          notifications.show({
+            title: 'Could not remove the saved state',
+            message: getErrorMessage(err),
+            color: 'red',
+          });
+        });
+      },
     });
-    return Array.from(types).sort();
   };
 
-  // Filter and sort registered assets
-  const filteredAndSortedRegisteredAssets = useMemo(() => {
-    let filtered = [...registeredAssets];
-
-    // Hide zero balances filter
-    if (hideZeroBalances) {
-      filtered = filtered.filter((asset) => {
-        const balance = asset.balance || '0';
-        return balance !== '0' && balance !== '';
+  // Row actions for a held asset:
+  // - "Recover" for a state that is missing, from an older version, unreadable or stale (rebuilt
+  //   from the key and the chain, no transaction); "Register again" for an interrupted
+  //   registration that is not on chain;
+  // - "Check now" for a state whose last outcome is unknown or that the chain shows as spent;
+  // - "Remove" for a saved state that can't be used (an older version, unreadable, an unknown
+  //   outcome, or stale).
+  const getRegisteredAssetActions = (asset: DisplayAsset) => {
+    const busyReason = isStateLocked(selectedKey?.publicKey, asset.id)
+      ? STATE_IN_USE_MESSAGE
+      : undefined;
+    const actions = [];
+    // A stale registration state is on chain and already spent: registering again would only
+    // rebuild the same spent state.
+    if (asset.stateStatus && RECOVERABLE.has(asset.stateStatus)) {
+      actions.push({
+        label: 'Recover',
+        icon: <IconRestore size={16} />,
+        variant: 'light' as const,
+        disabledReason: busyReason,
+        tooltip: RECOVER_TOOLTIP,
+        onClick: () => setRecoverIds([asset.id]),
+      });
+    } else if (asset.canRegisterAgain) {
+      actions.push({
+        label: 'Register again',
+        icon: <IconPlus size={16} />,
+        variant: 'light' as const,
+        disabledReason: busyReason,
+        onClick: () => {
+          setSelectedAssetForRegistration({
+            assetId: asset.id,
+            assetName: asset.name,
+          });
+          setRegisterModalOpened(true);
+        },
       });
     }
-
-    // Asset type filter
-    if (assetTypeFilter.length > 0) {
-      filtered = filtered.filter((asset) =>
-        asset.metadata?.assetType
-          ? assetTypeFilter.includes(asset.metadata.assetType)
-          : assetTypeFilter.includes('No Type'),
-      );
+    if (
+      asset.stateStatus === 'pendingUnknown' ||
+      asset.stateStatus === 'stale'
+    ) {
+      actions.push({
+        label: asset.checkingStateHealth ? 'Checking…' : 'Check now',
+        icon: <IconRefresh size={16} />,
+        variant: 'light' as const,
+        disabledReason:
+          busyReason ??
+          (asset.checkingStateHealth ? 'A check is running.' : undefined),
+        onClick: () => void checkStateHealth([asset.id]),
+      });
     }
+    if (asset.stateStatus === 'pendingUnknown' && asset.handedOver) {
+      const handedOver = asset.handedOver;
+      actions.push({
+        label: 'Withdraw proof',
+        icon: <IconArrowBackUp size={16} />,
+        color: 'orange',
+        variant: 'light' as const,
+        disabledReason: busyReason,
+        onClick: () => withdrawHandedOver(asset.id, handedOver),
+      });
+    }
+    if (
+      asset.stateStatus === 'unsupported' ||
+      asset.stateStatus === 'unreadable' ||
+      asset.stateStatus === 'pendingUnknown' ||
+      asset.stateStatus === 'stale'
+    ) {
+      actions.push({
+        label: 'Remove',
+        icon: <IconTrash size={16} />,
+        color: 'red',
+        variant: 'light' as const,
+        disabledReason: busyReason,
+        onClick: () => confirmRemoveState(asset),
+      });
+    }
+    return actions;
+  };
 
-    // Sort
-    filtered.sort((a, b) => {
-      let comparison = 0;
-
-      switch (sortField) {
-        case 'name':
-          comparison = (a.name || '').localeCompare(b.name || '');
-          break;
-        case 'symbol':
-          comparison = (a.symbol || '').localeCompare(b.symbol || '');
-          break;
-        case 'balance': {
-          const balanceA = parseFloat(a.balance || '0');
-          const balanceB = parseFloat(b.balance || '0');
-          comparison = balanceA - balanceB;
-          break;
-        }
-        case 'type': {
-          const typeA = a.metadata?.assetType || '';
-          const typeB = b.metadata?.assetType || '';
-          comparison = typeA.localeCompare(typeB);
-          break;
-        }
-      }
-
-      return sortDirection === 'asc' ? comparison : -comparison;
+  const filteredAndSortedRegisteredAssets = useMemo(() => {
+    const filtered = filterAssets(registeredAssets, {
+      types: assetTypeFilter,
+      hideZeroBalances,
     });
-
-    return filtered;
+    // Held has no "Total supply" option: a field left from Created keeps the order.
+    return sort.field === 'totalSupply'
+      ? filtered
+      : sortAssets(filtered, sort.field, sort.direction);
   }, [
     registeredAssets,
     hideZeroBalances,
     assetTypeFilter,
-    sortField,
-    sortDirection,
+    sort.field,
+    sort.direction,
   ]);
 
-  // Filter and sort owned assets
-  const filteredAndSortedOwnedAssets = useMemo(() => {
-    let filtered = [...ownedAssets];
+  const filteredAndSortedOwnedAssets = useMemo(
+    () =>
+      sortAssets(
+        filterAssets(ownedAssets, { types: assetTypeFilter }),
+        sort.field,
+        sort.direction,
+      ),
+    [ownedAssets, assetTypeFilter, sort.field, sort.direction],
+  );
 
-    // Asset type filter
-    if (assetTypeFilter.length > 0) {
-      filtered = filtered.filter((asset) =>
-        asset.metadata?.assetType
-          ? assetTypeFilter.includes(asset.metadata.assetType)
-          : assetTypeFilter.includes('No Type'),
-      );
-    }
-
-    // Sort
-    filtered.sort((a, b) => {
-      let comparison = 0;
-
-      switch (sortField) {
-        case 'name':
-          comparison = (a.name || '').localeCompare(b.name || '');
-          break;
-        case 'symbol':
-          comparison = (a.symbol || '').localeCompare(b.symbol || '');
-          break;
-        case 'balance': {
-          const balanceA = parseFloat(a.balance || '0');
-          const balanceB = parseFloat(b.balance || '0');
-          comparison = balanceA - balanceB;
-          break;
+  /** The type filter's section of the filter menu, over the types of `assets`. */
+  const typeFilterSection = (assets: AssetDetails[]): FilterSection => ({
+    label: 'Asset type',
+    options: assetTypesOf(assets).map((type) => ({
+      label: type,
+      checked: assetTypeFilter.includes(type),
+      onToggle: () => setAssetTypeFilter((prev) => toggleItem(prev, type)),
+    })),
+    emptyLabel: 'No types available',
+  });
+  const sortControls = (
+    options: { value: AssetSortField; label: string }[],
+  ): SortControlsProps<AssetSortField> | undefined =>
+    viewMode === 'grid'
+      ? {
+          options,
+          field: sort.field,
+          direction: sort.direction,
+          onFieldChange: sort.setField,
+          onToggleDirection: sort.toggleDirection,
         }
-        case 'totalSupply': {
-          const supplyA = parseFloat(a.totalSupply || '0');
-          const supplyB = parseFloat(b.totalSupply || '0');
-          comparison = supplyA - supplyB;
-          break;
-        }
-        case 'type': {
-          const typeA = a.metadata?.assetType || '';
-          const typeB = b.metadata?.assetType || '';
-          comparison = typeA.localeCompare(typeB);
-          break;
-        }
-      }
-
-      return sortDirection === 'asc' ? comparison : -comparison;
-    });
-
-    return filtered;
-  }, [ownedAssets, assetTypeFilter, sortField, sortDirection]);
+      : undefined;
 
   return (
     <Container size="xl" py="xl">
@@ -267,7 +374,7 @@ export function AssetManagementPage() {
         {/* Header */}
         <Group justify="space-between">
           <div>
-            <Title order={2}>Confidential Assets</Title>
+            <Title order={2}>Confidential assets</Title>
             <Text size="sm" c="dimmed" mt={4}>
               Manage your held and created confidential assets
             </Text>
@@ -276,18 +383,13 @@ export function AssetManagementPage() {
             leftSection={<IconPlus size={18} />}
             onClick={() => setCreateModalOpened(true)}
           >
-            Create Asset
+            Create asset
           </Button>
         </Group>
 
         {/* Error Alert */}
         {error && (
-          <Alert
-            icon={<IconAlertCircle size={16} />}
-            title="Error"
-            color="red"
-            variant="light"
-          >
+          <Alert icon={<IconAlertCircle size={16} />} title="Error" color="red">
             {error}
           </Alert>
         )}
@@ -296,12 +398,19 @@ export function AssetManagementPage() {
         <Tabs value={activeTab} onChange={setActiveTab}>
           <Tabs.List>
             <Tabs.Tab value="registered" leftSection={<IconCoin size={18} />}>
-              Held Assets
+              Held assets
               {registeredAssetsLoaded ? ` (${registeredAssets.length})` : ''}
             </Tabs.Tab>
             <Tabs.Tab value="owned" leftSection={<IconBriefcase size={18} />}>
-              Created Assets
+              Created assets
               {ownedAssetsLoaded ? ` (${ownedAssets.length})` : ''}
+            </Tabs.Tab>
+            <Tabs.Tab
+              value="browse"
+              leftSection={<IconWorldSearch size={18} />}
+              data-testid="browse-tab"
+            >
+              Browse network
             </Tabs.Tab>
           </Tabs.List>
 
@@ -309,181 +418,83 @@ export function AssetManagementPage() {
           <Tabs.Panel value="registered" pt="lg">
             <Card shadow="sm" padding="lg" radius="md" withBorder>
               <Card.Section withBorder inheritPadding py="xs">
-                <Group justify="space-between" wrap="wrap">
-                  <Group gap="xs">
-                    <Text fw={500}>Held Assets</Text>
-                    <Badge>{filteredAndSortedRegisteredAssets.length}</Badge>
-                  </Group>
-                  <Group gap="xs" wrap="wrap">
-                    <SegmentedControl
-                      value={viewMode}
-                      onChange={(value) =>
-                        setViewMode(value as 'grid' | 'list')
-                      }
-                      data={[
-                        {
-                          value: 'grid',
-                          label: (
-                            <Group gap={4}>
-                              <IconLayoutGrid size={20} />
-                            </Group>
-                          ),
-                        },
-                        {
-                          value: 'list',
-                          label: (
-                            <Group gap={4}>
-                              <IconList size={20} />
-                            </Group>
-                          ),
-                        },
-                      ]}
-                      visibleFrom="md"
-                    />
-                    <Tooltip label="Refresh">
-                      <ActionIcon
-                        variant="subtle"
-                        onClick={refreshRegisteredAssets}
-                        disabled={!selectedKey}
-                      >
-                        <IconRefresh size={18} />
-                      </ActionIcon>
-                    </Tooltip>
-                  </Group>
-                </Group>
+                <ListHeader
+                  title="Held assets"
+                  count={filteredAndSortedRegisteredAssets.length}
+                >
+                  <ViewModeSwitch
+                    values={VIEW_MODES}
+                    value={viewMode}
+                    onChange={setViewMode}
+                    visibleFrom="md"
+                  />
+                  <Tooltip label="Refresh">
+                    <ActionIcon
+                      variant="subtle"
+                      onClick={refreshRegisteredAssets}
+                      disabled={!selectedKey}
+                    >
+                      <IconRefresh size={18} />
+                    </ActionIcon>
+                  </Tooltip>
+                </ListHeader>
               </Card.Section>
+
+              {recoverableIds.length >= 2 && (
+                <Card.Section inheritPadding py="sm" withBorder>
+                  <Alert color="yellow" icon={<IconRestore size={18} />}>
+                    <Group justify="space-between" wrap="wrap" gap="xs">
+                      <Text size="sm">
+                        {recoverableIds.length} assets have no usable state on
+                        this device.
+                      </Text>
+                      <Button
+                        size="xs"
+                        leftSection={<IconRestore size={14} />}
+                        onClick={() => setRecoverIds(recoverableIds)}
+                      >
+                        Recover all
+                      </Button>
+                    </Group>
+                  </Alert>
+                </Card.Section>
+              )}
 
               {/* Filters and Actions */}
               <Card.Section inheritPadding py="sm" withBorder>
-                <Group gap="sm" wrap="wrap">
-                  {registeredAssets.length > 0 && (
-                    <>
-                      {/* Filter Menu */}
-                      <Menu shadow="md" width={300} position="bottom-start">
-                        <Menu.Target>
-                          <Button
-                            variant="default"
-                            leftSection={<IconFilter size={16} />}
-                            rightSection={
-                              (hideZeroBalances ||
-                                assetTypeFilter.length > 0) && (
-                                <Badge size="sm" circle>
-                                  {(hideZeroBalances ? 1 : 0) +
-                                    assetTypeFilter.length}
-                                </Badge>
-                              )
-                            }
-                          >
-                            Filters
-                          </Button>
-                        </Menu.Target>
-                        <Menu.Dropdown>
-                          <Menu.Label>Filter Options</Menu.Label>
-                          <Menu.Item
-                            closeMenuOnClick={false}
-                            leftSection={
-                              <Checkbox
-                                radius="sm"
-                                size="xs"
-                                checked={hideZeroBalances}
-                                onChange={() =>
-                                  setHideZeroBalances(!hideZeroBalances)
-                                }
-                                tabIndex={-1}
-                              />
-                            }
-                          >
-                            Hide Zero Balances
-                          </Menu.Item>
-                          <Divider my="xs" />
-                          <Menu.Label>Asset Type</Menu.Label>
-                          {getUniqueAssetTypes(registeredAssets).map((type) => (
-                            <Menu.Item
-                              key={type}
-                              closeMenuOnClick={false}
-                              leftSection={
-                                <Checkbox
-                                  radius="sm"
-                                  size="xs"
-                                  checked={assetTypeFilter.includes(type)}
-                                  onChange={() => {
-                                    setAssetTypeFilter((prev) =>
-                                      prev.includes(type)
-                                        ? prev.filter((t) => t !== type)
-                                        : [...prev, type],
-                                    );
-                                  }}
-                                  tabIndex={-1}
-                                />
-                              }
-                            >
-                              {type}
-                            </Menu.Item>
-                          ))}
-                          {getUniqueAssetTypes(registeredAssets).length ===
-                            0 && (
-                            <Menu.Item disabled>No types available</Menu.Item>
-                          )}
-                          {(hideZeroBalances || assetTypeFilter.length > 0) && (
-                            <>
-                              <Divider my="xs" />
-                              <Menu.Item
-                                color="red"
-                                leftSection={<IconX size={16} />}
-                                onClick={() => {
-                                  setHideZeroBalances(false);
-                                  setAssetTypeFilter([]);
-                                }}
-                              >
-                                Clear all filters
-                              </Menu.Item>
-                            </>
-                          )}
-                        </Menu.Dropdown>
-                      </Menu>
-
-                      {/* Sort controls for cards view only */}
-                      {viewMode === 'grid' && (
-                        <>
-                          <Text size="sm" c="dimmed">
-                            Sort by:
-                          </Text>
-                          <Select
-                            data={[
-                              { value: 'name', label: 'Name' },
-                              { value: 'symbol', label: 'Symbol' },
-                              { value: 'balance', label: 'Balance' },
-                              { value: 'type', label: 'Type' },
-                            ]}
-                            value={sortField}
-                            onChange={(value) =>
-                              setSortField(
-                                value as 'name' | 'symbol' | 'balance' | 'type',
-                              )
-                            }
-                            size="sm"
-                            w={150}
-                          />
-                          <ActionIcon
-                            variant="light"
-                            onClick={() =>
-                              setSortDirection((prev) =>
-                                prev === 'asc' ? 'desc' : 'asc',
-                              )
-                            }
-                            size="lg"
-                          >
-                            {sortDirection === 'asc' ? (
-                              <IconSortAscending size={18} />
-                            ) : (
-                              <IconSortDescending size={18} />
-                            )}
-                          </ActionIcon>
-                        </>
-                      )}
-                    </>
-                  )}
-
+                <ListToolbar
+                  filter={
+                    registeredAssets.length > 0
+                      ? {
+                          sections: [
+                            {
+                              label: 'Filter options',
+                              options: [
+                                {
+                                  label: 'Hide zero balances',
+                                  checked: hideZeroBalances,
+                                  onToggle: () =>
+                                    setHideZeroBalances(!hideZeroBalances),
+                                },
+                              ],
+                            },
+                            typeFilterSection(registeredAssets),
+                          ],
+                          activeCount:
+                            (hideZeroBalances ? 1 : 0) + assetTypeFilter.length,
+                          onClearAll: () => {
+                            setHideZeroBalances(false);
+                            setAssetTypeFilter([]);
+                          },
+                        }
+                      : undefined
+                  }
+                  sort={
+                    registeredAssets.length > 0
+                      ? sortControls(HELD_SORT_OPTIONS)
+                      : undefined
+                  }
+                >
                   <Button
                     size="xs"
                     variant="light"
@@ -491,9 +502,9 @@ export function AssetManagementPage() {
                     onClick={() => setRegisterByIdModalOpened(true)}
                     disabled={!selectedKey}
                   >
-                    Register for Asset
+                    Register for asset
                   </Button>
-                </Group>
+                </ListToolbar>
               </Card.Section>
 
               <Card.Section inheritPadding py="md">
@@ -549,7 +560,7 @@ export function AssetManagementPage() {
                           setAssetTypeFilter([]);
                         }}
                       >
-                        Clear Filters
+                        Clear filters
                       </Button>
                     </Stack>
                   </Card>
@@ -567,10 +578,16 @@ export function AssetManagementPage() {
                             handleViewDetails(a.id);
                           }}
                           showRegisteredStatus={false}
-                          showActionsColumn={false}
-                          onSort={handleSort}
-                          sortField={sortField}
-                          sortDirection={sortDirection}
+                          showActionsColumn={displayAssets.some(
+                            (a) => getRegisteredAssetActions(a).length > 0,
+                          )}
+                          getActions={getRegisteredAssetActions}
+                          blockTimeMs={blockTimeMs}
+                          onSort={(field) =>
+                            sort.sortBy(field as AssetSortField)
+                          }
+                          sortField={sort.field}
+                          sortDirection={sort.direction}
                         />
                       );
                     }
@@ -586,6 +603,8 @@ export function AssetManagementPage() {
                                 handleViewDetails(asset.id);
                               }}
                               showRegisteredBadge={false}
+                              actions={getRegisteredAssetActions(asset)}
+                              blockTimeMs={blockTimeMs}
                             />
                           );
                         })}
@@ -601,156 +620,35 @@ export function AssetManagementPage() {
           <Tabs.Panel value="owned" pt="lg">
             <Card shadow="sm" padding="lg" radius="md" withBorder>
               <Card.Section withBorder inheritPadding py="xs">
-                <Group justify="space-between" wrap="wrap">
-                  <Group gap="xs">
-                    <Text fw={500}>Created Assets</Text>
-                    <Badge>{filteredAndSortedOwnedAssets.length}</Badge>
-                  </Group>
-                  <Group gap="xs" wrap="wrap">
-                    <SegmentedControl
-                      value={viewMode}
-                      onChange={(value) =>
-                        setViewMode(value as 'grid' | 'list')
-                      }
-                      data={[
-                        {
-                          value: 'grid',
-                          label: (
-                            <Group gap={4}>
-                              <IconLayoutGrid size={20} />
-                            </Group>
-                          ),
-                        },
-                        {
-                          value: 'list',
-                          label: (
-                            <Group gap={4}>
-                              <IconList size={20} />
-                            </Group>
-                          ),
-                        },
-                      ]}
-                      visibleFrom="md"
-                    />
-                    <Tooltip label="Refresh">
-                      <ActionIcon variant="subtle" onClick={refreshOwnedAssets}>
-                        <IconRefresh size={18} />
-                      </ActionIcon>
-                    </Tooltip>
-                  </Group>
-                </Group>
+                <ListHeader
+                  title="Created assets"
+                  count={filteredAndSortedOwnedAssets.length}
+                >
+                  <ViewModeSwitch
+                    values={VIEW_MODES}
+                    value={viewMode}
+                    onChange={setViewMode}
+                    visibleFrom="md"
+                  />
+                  <Tooltip label="Refresh">
+                    <ActionIcon variant="subtle" onClick={refreshOwnedAssets}>
+                      <IconRefresh size={18} />
+                    </ActionIcon>
+                  </Tooltip>
+                </ListHeader>
               </Card.Section>
 
               {/* Filters */}
               {ownedAssets.length > 0 && (
                 <Card.Section inheritPadding py="sm" withBorder>
-                  <Group gap="sm" wrap="wrap">
-                    {/* Filter Menu */}
-                    <Menu shadow="md" width={300} position="bottom-start">
-                      <Menu.Target>
-                        <Button
-                          variant="default"
-                          leftSection={<IconFilter size={16} />}
-                          rightSection={
-                            assetTypeFilter.length > 0 && (
-                              <Badge size="sm" circle>
-                                {assetTypeFilter.length}
-                              </Badge>
-                            )
-                          }
-                        >
-                          Filters
-                        </Button>
-                      </Menu.Target>
-                      <Menu.Dropdown>
-                        <Menu.Label>Asset Type</Menu.Label>
-                        {getUniqueAssetTypes(ownedAssets).map((type) => (
-                          <Menu.Item
-                            key={type}
-                            closeMenuOnClick={false}
-                            leftSection={
-                              <Checkbox
-                                radius="sm"
-                                size="xs"
-                                checked={assetTypeFilter.includes(type)}
-                                onChange={() => {
-                                  setAssetTypeFilter((prev) =>
-                                    prev.includes(type)
-                                      ? prev.filter((t) => t !== type)
-                                      : [...prev, type],
-                                  );
-                                }}
-                                tabIndex={-1}
-                              />
-                            }
-                          >
-                            {type}
-                          </Menu.Item>
-                        ))}
-                        {getUniqueAssetTypes(ownedAssets).length === 0 && (
-                          <Menu.Item disabled>No types available</Menu.Item>
-                        )}
-                        {assetTypeFilter.length > 0 && (
-                          <>
-                            <Divider my="xs" />
-                            <Menu.Item
-                              color="red"
-                              leftSection={<IconX size={16} />}
-                              onClick={() => {
-                                setAssetTypeFilter([]);
-                              }}
-                            >
-                              Clear all filters
-                            </Menu.Item>
-                          </>
-                        )}
-                      </Menu.Dropdown>
-                    </Menu>
-
-                    {/* Sort controls for cards view only */}
-                    {viewMode === 'grid' && (
-                      <>
-                        <Text size="sm" c="dimmed">
-                          Sort by:
-                        </Text>
-                        <Select
-                          data={[
-                            { value: 'name', label: 'Name' },
-                            { value: 'symbol', label: 'Symbol' },
-                            { value: 'totalSupply', label: 'Total Supply' },
-                            { value: 'type', label: 'Type' },
-                          ]}
-                          value={sortField}
-                          onChange={(value) =>
-                            setSortField(
-                              value as
-                                | 'name'
-                                | 'symbol'
-                                | 'totalSupply'
-                                | 'type',
-                            )
-                          }
-                          size="sm"
-                          w={150}
-                        />
-                        <ActionIcon
-                          variant="light"
-                          onClick={() =>
-                            setSortDirection((prev) =>
-                              prev === 'asc' ? 'desc' : 'asc',
-                            )
-                          }
-                          size="lg"
-                        >
-                          {sortDirection === 'asc' ? (
-                            <IconSortAscending size={18} />
-                          ) : (
-                            <IconSortDescending size={18} />
-                          )}
-                        </ActionIcon>
-                      </>
-                    )}
-                  </Group>
+                  <ListToolbar
+                    filter={{
+                      sections: [typeFilterSection(ownedAssets)],
+                      activeCount: assetTypeFilter.length,
+                      onClearAll: () => setAssetTypeFilter([]),
+                    }}
+                    sort={sortControls(CREATED_SORT_OPTIONS)}
+                  />
                 </Card.Section>
               )}
 
@@ -772,7 +670,7 @@ export function AssetManagementPage() {
                       leftSection={<IconPlus size={18} />}
                       onClick={() => setCreateModalOpened(true)}
                     >
-                      Create Asset
+                      Create asset
                     </Button>
                   </Stack>
                 ) : filteredAndSortedOwnedAssets.length === 0 ? (
@@ -794,7 +692,7 @@ export function AssetManagementPage() {
                           setAssetTypeFilter([]);
                         }}
                       >
-                        Clear Filters
+                        Clear filters
                       </Button>
                     </Stack>
                   </Card>
@@ -803,6 +701,11 @@ export function AssetManagementPage() {
                     // Check which owned assets are also registered
                     const registeredAssetIds = new Set(
                       registeredAssets.map((a) => a.assetId),
+                    );
+                    const retryableIds = new Set(
+                      registeredAssets
+                        .filter((a) => a.canRegisterAgain)
+                        .map((a) => a.assetId),
                     );
 
                     const displayAssets = filteredAndSortedOwnedAssets.map(
@@ -813,14 +716,40 @@ export function AssetManagementPage() {
                         ),
                     );
 
-                    const getAssetActions = (asset: DisplayAsset) => {
+                    // Mint spends the account state: only from a state that loaded and has
+                    // no unresolved transaction.
+                    const stateStatusById = new Map(
+                      registeredAssets.map((a) => [a.assetId, a.stateStatus]),
+                    );
+                    const mintBlockedReason = (asset: DisplayAsset) => {
+                      if (isStateLocked(selectedKey?.publicKey, asset.id)) {
+                        return STATE_IN_USE_MESSAGE;
+                      }
+                      const status = stateStatusById.get(asset.id);
+                      return status === 'ok'
+                        ? undefined
+                        : (accountStateMessage(status) ??
+                            "This key's saved state for this asset hasn't loaded. Refresh the Held assets tab.");
+                    };
+
+                    // The table's actions; the cards show them as light buttons with
+                    // smaller icons.
+                    const getAssetActions = (
+                      asset: DisplayAsset,
+                      card = false,
+                    ) => {
+                      const iconSize = card ? 14 : 16;
+                      const look = card ? { variant: 'light' as const } : {};
                       const actions = [];
 
-                      // Only show Register if not registered
-                      if (!asset.isRegistered) {
+                      // Register if not registered, or again if this device has no
+                      // usable state for it (an interrupted registration).
+                      if (!asset.isRegistered || retryableIds.has(asset.id)) {
                         actions.push({
-                          label: 'Register',
-                          icon: <IconPlus size={16} />,
+                          label: asset.isRegistered
+                            ? 'Register again'
+                            : 'Register',
+                          icon: <IconPlus size={iconSize} />,
                           onClick: () => {
                             setSelectedAssetForRegistration({
                               assetId: asset.id,
@@ -828,6 +757,7 @@ export function AssetManagementPage() {
                             });
                             setRegisterModalOpened(true);
                           },
+                          ...look,
                         });
                       }
 
@@ -835,7 +765,8 @@ export function AssetManagementPage() {
                       if (asset.isRegistered) {
                         actions.push({
                           label: 'Mint',
-                          icon: <IconCoins size={16} />,
+                          icon: <IconCoins size={iconSize} />,
+                          disabledReason: mintBlockedReason(asset),
                           onClick: () => {
                             setSelectedAssetForMinting({
                               assetId: asset.id,
@@ -844,6 +775,7 @@ export function AssetManagementPage() {
                             });
                             setMintModalOpened(true);
                           },
+                          ...look,
                         });
                       }
 
@@ -860,51 +792,14 @@ export function AssetManagementPage() {
                           showRegisteredStatus={false}
                           getActions={getAssetActions}
                           showTotalSupply={true}
-                          onSort={handleSort}
-                          sortField={sortField}
-                          sortDirection={sortDirection}
+                          onSort={(field) =>
+                            sort.sortBy(field as AssetSortField)
+                          }
+                          sortField={sort.field}
+                          sortDirection={sort.direction}
                         />
                       );
                     }
-
-                    const getCardActions = (asset: DisplayAsset) => {
-                      const actions = [];
-
-                      // Only show Register if not registered
-                      if (!asset.isRegistered) {
-                        actions.push({
-                          label: 'Register',
-                          icon: <IconPlus size={14} />,
-                          onClick: () => {
-                            setSelectedAssetForRegistration({
-                              assetId: asset.id,
-                              assetName: asset.name,
-                            });
-                            setRegisterModalOpened(true);
-                          },
-                          variant: 'light' as const,
-                        });
-                      }
-
-                      // Only show Mint if registered
-                      if (asset.isRegistered) {
-                        actions.push({
-                          label: 'Mint',
-                          icon: <IconCoins size={14} />,
-                          onClick: () => {
-                            setSelectedAssetForMinting({
-                              assetId: asset.id,
-                              assetName: asset.name,
-                              decimals: asset.decimals,
-                            });
-                            setMintModalOpened(true);
-                          },
-                          variant: 'light' as const,
-                        });
-                      }
-
-                      return actions;
-                    };
 
                     return (
                       <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
@@ -916,7 +811,7 @@ export function AssetManagementPage() {
                               onViewDetails={() => {
                                 handleViewDetails(asset.id);
                               }}
-                              actions={getCardActions(asset)}
+                              actions={getAssetActions(asset, true)}
                             />
                           );
                         })}
@@ -926,6 +821,19 @@ export function AssetManagementPage() {
                 )}
               </Card.Section>
             </Card>
+          </Tabs.Panel>
+
+          {/* Browse the network's assets (indexer) */}
+          <Tabs.Panel value="browse" pt="lg">
+            {activeTab === 'browse' && (
+              <AssetBrowser
+                registeredAssetIds={registeredAssetIdSet}
+                onRegister={(asset) => {
+                  setSelectedAssetForRegistration(asset);
+                  setRegisterModalOpened(true);
+                }}
+              />
+            )}
           </Tabs.Panel>
         </Tabs>
       </Stack>
@@ -952,6 +860,13 @@ export function AssetManagementPage() {
         }}
         assetId={selectedAssetForRegistration?.assetId || ''}
         assetName={selectedAssetForRegistration?.assetName}
+      />
+      {/* Recovery dialog */}
+      <RecoveryModal
+        opened={recoverIds !== null}
+        onClose={() => setRecoverIds(null)}
+        mode="recover"
+        assetIds={recoverIds ?? []}
       />
       {/* Register by Asset ID Modal */}
       <RegisterByAssetIdModal

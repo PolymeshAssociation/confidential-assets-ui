@@ -4,17 +4,18 @@
  * Handles creation of confidential assets on-chain
  */
 
-import type { TransactionState } from '@/context/transaction';
+import { refusedDispatchError } from '@/services/transaction/outcome';
+import type {
+  SubmitTransaction,
+  TransactionResult,
+} from '@/services/transaction/types';
 import type { AssetMetadata } from '@/types/asset';
 import { encodeMetadata } from '@/utils/metadata';
 import type { ApiPromise } from '@polkadot/api';
-import type { SubmittableExtrinsic } from '@polkadot/api/types';
-import type { BTreeMap, BTreeSet } from '@polkadot/types';
-import type {
-  PolymeshDartBpKeysAccountPublicKey,
-  PolymeshDartBpKeysEncryptionPublicKey,
-} from '@polkadot/types/lookup';
-import type { ISubmittableResult } from '@polkadot/types/types';
+import { EncryptionPublicKey } from '@polymesh/dart-wasm';
+import { buildAssetKeyArgs } from './assetKeys';
+import type { ChainRecord } from './chainRecord';
+import { envelopeOf, recordOf } from './chainRecord';
 
 export interface CreateAssetParams {
   /**
@@ -57,106 +58,96 @@ export interface CreateAssetParams {
   /**
    * Transaction submission function from useTransaction hook
    */
-  submitTransaction: (params: {
-    tx: SubmittableExtrinsic<'promise', ISubmittableResult>;
-    tag: string;
-    onStatusChange?: (state: TransactionState) => void;
-  }) => Promise<{
-    txHash: string;
-    blockHash: string;
-    blockNumber: number;
-    txIndex: number;
-  }>;
+  submitTransaction: SubmitTransaction;
 }
 
-export interface CreateAssetResult {
+export interface CreateAssetResult extends TransactionResult {
   /**
-   * On-chain asset ID (extracted from events)
+   * On-chain asset ID (from the `ConfidentialAssets.AssetCreated` event)
    */
   assetId: string;
+  /** The public record: every detail of the asset is public. */
+  chainRecord: ChainRecord;
+}
 
-  /**
-   * Transaction hash
-   */
-  txHash: string;
+/** User copy for a `createAsset` that the chain refused with `MissingRequiredClaim`. */
+const MISSING_ROLE_CLAIM_MESSAGE =
+  "The chain refused this for a missing role claim: your identity needs this network's " +
+  "asset creator claim, and each auditor's and mediator's identity needs its role's claim, " +
+  'each from a trusted issuer and not expired. The Create asset form shows which.';
 
-  /**
-   * Block hash where asset was created
-   */
-  blockHash: string;
+/**
+ * Thrown by `createConfidentialAsset` (and `updateConfidentialAssetKeys`, with its own message)
+ * when the chain refused it with `MissingRequiredClaim`.
+ */
+export class MissingRoleClaimError extends Error {
+  readonly cause: unknown;
 
-  /**
-   * Block number where asset was created
-   */
-  blockNumber: number;
+  constructor(cause: unknown, message: string = MISSING_ROLE_CLAIM_MESSAGE) {
+    super(message);
+    this.name = 'MissingRoleClaimError';
+    this.cause = cause;
+  }
+}
 
-  /**
-   * Transaction index
-   */
-  txIndex: number;
+/**
+ * Checks the auditor and mediator encryption keys before submitting: at least one key in
+ * total, and each a valid encryption public key (on the curve and not the identity), which the
+ * chain otherwise refuses only when it decodes the call.
+ * @throws Error naming the first invalid key
+ */
+export function validateAssetKeys(auditors: string[], mediators: string[]) {
+  if (auditors.length + mediators.length === 0) {
+    throw new Error(
+      'A confidential asset needs at least one auditor or mediator.',
+    );
+  }
+  const check = (role: 'Auditor' | 'Mediator', hex: string) => {
+    try {
+      EncryptionPublicKey.fromHex(hex.trim()).free();
+    } catch {
+      throw new Error(
+        `${role} key ${hex} is not a valid encryption public key (0x + 64 hex characters, a point on the curve, not the identity).`,
+      );
+    }
+  };
+  auditors.forEach((hex) => check('Auditor', hex));
+  mediators.forEach((hex) => check('Mediator', hex));
 }
 
 /**
  * Create a new confidential asset on-chain
  *
+ * The chain requires at least one auditor or mediator. When the network sets role
+ * requirements (`confidentialAssets.requiredClaims`, see `roleClaims.ts`), it also requires
+ * the AssetCreator claim on the caller's identity, the Auditor claim on each auditor key's
+ * identity and the Mediator claim on each mediator account's identity (the Auditor
+ * requirement when no Mediator one is set), each from a trusted issuer and not expired. The
+ * claims are read from the chain; their shape is whatever the network set.
+ *
  * @param params - Asset creation parameters
  * @returns Transaction result with asset ID
+ * @throws MissingRoleClaimError if the chain refused it for a missing role claim
  */
 export async function createConfidentialAsset(
   params: CreateAssetParams,
 ): Promise<CreateAssetResult> {
-  const {
-    name,
-    symbol,
-    decimals,
-    metadata,
-    mediators,
-    auditors,
-    polkadotApi,
-    submitTransaction,
-  } = params;
+  const { name, symbol, decimals, metadata, polkadotApi, submitTransaction } =
+    params;
+  const auditors = params.auditors.map((hex) => hex.trim());
+  const mediators = params.mediators.map((hex) => hex.trim());
+
+  validateAssetKeys(auditors, mediators);
 
   // Encode metadata to compact JSON
   const encodedMetadata = encodeMetadata(metadata);
 
-  // Convert hex string arrays to proper codec types
-  // Look up the account public key for each mediator encryption key from chain
-  const mediatorMap = new Map<
-    PolymeshDartBpKeysAccountPublicKey,
-    PolymeshDartBpKeysEncryptionPublicKey
-  >();
-  for (const encKeyHex of mediators) {
-    const accountKeyOption =
-      await polkadotApi.query.confidentialAssets.encryptionKeyAccount(
-        encKeyHex,
-      );
-    if (accountKeyOption.isNone) {
-      throw new Error(
-        `Mediator encryption key ${encKeyHex} is not registered on-chain`,
-      );
-    }
-    const mediatorEncKey = polkadotApi.createType(
-      'PolymeshDartBpKeysEncryptionPublicKey',
-      encKeyHex,
-    ) as PolymeshDartBpKeysEncryptionPublicKey;
+  const { mediatorKeys, auditorKeys } = await buildAssetKeyArgs(
+    polkadotApi,
+    auditors,
+    mediators,
+  );
 
-    mediatorMap.set(accountKeyOption.unwrap(), mediatorEncKey);
-  }
-  const mediatorKeys = polkadotApi.createType(
-    'BTreeMap<PolymeshDartBpKeysAccountPublicKey, PolymeshDartBpKeysEncryptionPublicKey>',
-    mediatorMap,
-  ) as BTreeMap<
-    PolymeshDartBpKeysAccountPublicKey,
-    PolymeshDartBpKeysEncryptionPublicKey
-  >;
-  const auditorKeys = polkadotApi.createType(
-    'BTreeSet<PolymeshDartBpKeysEncryptionPublicKey>',
-    auditors.map((hex) =>
-      polkadotApi.createType('PolymeshDartBpKeysEncryptionPublicKey', hex),
-    ),
-  ) as BTreeSet<PolymeshDartBpKeysEncryptionPublicKey>;
-
-  // Build and submit transaction
   const tx = polkadotApi.tx.confidentialAssets.createAsset(
     name,
     symbol,
@@ -166,38 +157,43 @@ export async function createConfidentialAsset(
     encodedMetadata,
   );
 
-  const result = await submitTransaction({
-    tx,
-    tag: 'confidentialAssets.createAsset',
-  });
-
-  // Extract asset ID from events
-  let extractedAssetId: string | null = null;
-
+  let result: TransactionResult;
   try {
-    const blockHash = result.blockHash;
-    const apiAt = await polkadotApi.at(blockHash);
-    const allEvents = await apiAt.query.system.events();
-
-    // Look for AssetCreated event
-    allEvents.forEach((record) => {
-      const { event } = record;
-
-      if (polkadotApi.events.confidentialAssets.AssetCreated.is(event)) {
-        const assetId = event.data.assetId;
-        extractedAssetId = assetId.toString();
-      }
+    result = await submitTransaction({
+      tx,
+      tag: 'confidentialAssets.createAsset',
     });
-  } catch {
-    throw new Error('Asset created but failed to extract asset ID from events');
+  } catch (err) {
+    const refusal = refusedDispatchError(err, polkadotApi);
+    if (
+      refusal?.section === 'confidentialAssets' &&
+      refusal.name === 'MissingRequiredClaim'
+    ) {
+      throw new MissingRoleClaimError(err);
+    }
+    throw err;
   }
 
-  if (!extractedAssetId) {
-    throw new Error('Asset created but asset ID not found in events');
+  for (const { event } of result.events) {
+    if (polkadotApi.events.confidentialAssets.AssetCreated.is(event)) {
+      const assetId = event.data.assetId.toString();
+      const chainRecord = recordOf(
+        envelopeOf('createAsset', result, polkadotApi),
+        null,
+        [],
+        {
+          call: 'createAsset',
+          assetId,
+          name,
+          symbol,
+          decimals,
+          auditors,
+          mediators,
+          dataBytes: new TextEncoder().encode(encodedMetadata).length,
+        },
+      );
+      return { ...result, assetId, chainRecord };
+    }
   }
-
-  return {
-    ...result,
-    assetId: extractedAssetId,
-  };
+  throw new Error('Asset created but asset ID not found in events');
 }

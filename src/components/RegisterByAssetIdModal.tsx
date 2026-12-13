@@ -4,6 +4,11 @@
  * Modal for registering an account with a confidential asset by entering the asset ID
  */
 
+import { RecentChainRecordPanel } from '@/components/chain';
+import { ProcessingBody } from '@/components/common/ProcessingBody';
+import { SectionLabel } from '@/components/common/SectionLabel';
+import { SuccessBody } from '@/components/common/SuccessBody';
+import { WizardStepper } from '@/components/common/WizardStepper';
 import { useAsset } from '@/hooks/useAsset';
 import { useConfidentialKey } from '@/hooks/useConfidentialKey';
 import type { AssetDetails } from '@/types/asset';
@@ -17,7 +22,6 @@ import {
   Modal,
   Paper,
   Stack,
-  Stepper,
   Text,
   TextInput,
 } from '@mantine/core';
@@ -43,6 +47,8 @@ export function RegisterByAssetIdModal({
   const [active, setActive] = useState(0);
   const [isRegistering, setIsRegistering] = useState(false);
   const [registrationStep, setRegistrationStep] = useState<string>('');
+  // When the registration started: its public record is the first one after it.
+  const [startedAt, setStartedAt] = useState<number | null>(null);
   const [assetId, setAssetId] = useState<string>('');
   const [isFetchingAsset, setIsFetchingAsset] = useState(false);
   const [assetDetails, setAssetDetails] = useState<AssetDetails | null>(null);
@@ -105,10 +111,13 @@ export function RegisterByAssetIdModal({
     return () => clearTimeout(timeoutId);
   }, [normalizedAssetId, getAssetDetails]);
 
-  // Check if already registered using normalized ID
-  const isAlreadyRegistered = registeredAssets.some(
+  // Already registered with a usable state on this device. A row without one (an interrupted
+  // registration) may register again.
+  const existingRow = registeredAssets.find(
     (a) => a.assetId === normalizedAssetId,
   );
+  const canRetry = !!existingRow?.canRegisterAgain;
+  const isAlreadyRegistered = !!existingRow && !canRetry;
 
   const canProceed =
     (normalizedAssetId || normalizedAssetId === '0') &&
@@ -121,6 +130,7 @@ export function RegisterByAssetIdModal({
 
     setIsRegistering(true);
     setActive(1);
+    setStartedAt(Date.now());
 
     try {
       await registerAsset({
@@ -152,23 +162,19 @@ export function RegisterByAssetIdModal({
     <Modal
       opened={opened}
       onClose={handleClose}
-      title="Register for Asset"
+      title="Register for asset"
       size="md"
       closeOnClickOutside={!isRegistering}
       closeOnEscape={!isRegistering}
     >
-      <Stepper active={active} orientation="vertical">
+      <WizardStepper active={active} orientation="vertical">
         {/* Step 1: Enter Asset ID */}
-        <Stepper.Step
-          label="Enter Asset ID"
+        <WizardStepper.Step
+          label="Enter asset ID"
           description="Specify which asset to register for"
         >
           <Stack gap="md" mt="md">
-            <Alert
-              icon={<IconInfoCircle size={16} />}
-              color="blue"
-              variant="light"
-            >
+            <Alert icon={<IconInfoCircle size={16} />} color="blue">
               <Text size="sm">
                 Registration links your confidential account with an asset,
                 allowing you to receive and hold tokens. You need the asset ID
@@ -177,20 +183,14 @@ export function RegisterByAssetIdModal({
             </Alert>
 
             {!selectedKey ? (
-              <Alert
-                icon={<IconAlertCircle size={16} />}
-                color="red"
-                variant="light"
-              >
+              <Alert icon={<IconAlertCircle size={16} />} color="red">
                 No confidential account selected. Please select an account in
-                the Confidential Accounts page first.
+                the Confidential accounts page first.
               </Alert>
             ) : (
               <Paper p="md" withBorder>
                 <Stack gap="xs">
-                  <Text size="xs" c="dimmed" fw={500} tt="uppercase">
-                    Registering Account
-                  </Text>
+                  <SectionLabel>Registering account</SectionLabel>
                   <Text size="sm" fw={500}>
                     {selectedKey.alias}
                   </Text>
@@ -219,7 +219,7 @@ export function RegisterByAssetIdModal({
                   <Group justify="space-between" align="start">
                     <div>
                       <Text size="sm" fw={500}>
-                        {assetDetails.name || 'Unknown Asset'}
+                        {assetDetails.name || 'Unknown asset'}
                       </Text>
                       {assetDetails.symbol && (
                         <Text size="xs" c="dimmed">
@@ -228,9 +228,7 @@ export function RegisterByAssetIdModal({
                       )}
                     </div>
                     {isAlreadyRegistered && (
-                      <Badge color="green" size="sm">
-                        Already Registered
-                      </Badge>
+                      <Badge color="green">Already registered</Badge>
                     )}
                   </Group>
                   <Button
@@ -239,24 +237,20 @@ export function RegisterByAssetIdModal({
                     leftSection={<IconEye size={14} />}
                     onClick={() => setDetailsDrawerOpened(true)}
                   >
-                    View Details
+                    View details
                   </Button>
                 </Stack>
               </Paper>
             )}
 
             {isFetchingAsset && assetId && (
-              <Alert icon={<Loader size={16} />} color="blue" variant="light">
+              <Alert icon={<Loader size={16} />} color="blue">
                 <Text size="sm">Loading asset details...</Text>
               </Alert>
             )}
 
             {assetNotFound && assetId && !isFetchingAsset && (
-              <Alert
-                icon={<IconAlertCircle size={16} />}
-                color="red"
-                variant="light"
-              >
+              <Alert icon={<IconAlertCircle size={16} />} color="red">
                 <Text size="sm">
                   Asset ID {assetId} not found on chain. Please verify the asset
                   ID is correct.
@@ -264,12 +258,20 @@ export function RegisterByAssetIdModal({
               </Alert>
             )}
 
+            {canRetry && (
+              <Alert icon={<IconAlertCircle size={16} />} color="yellow">
+                <Text size="sm">
+                  This device has no usable saved state for this asset, for
+                  example after an interrupted registration. You can register
+                  again. If the chain already registered this account, nothing
+                  is sent: use Recover on the asset's row to rebuild its state
+                  from your key and the chain.
+                </Text>
+              </Alert>
+            )}
+
             {isAlreadyRegistered && (
-              <Alert
-                icon={<IconCheck size={16} />}
-                color="green"
-                variant="light"
-              >
+              <Alert icon={<IconCheck size={16} />} color="green">
                 <Text size="sm">
                   You are already registered for this asset. You can receive and
                   send this asset.
@@ -282,60 +284,54 @@ export function RegisterByAssetIdModal({
                 Cancel
               </Button>
               <Button onClick={handleRegister} disabled={!canProceed}>
-                Register for Asset
+                Register for asset
               </Button>
             </Group>
           </Stack>
-        </Stepper.Step>
+        </WizardStepper.Step>
 
         {/* Step 2: Registering */}
-        <Stepper.Step
+        <WizardStepper.Step
           label="Registering"
           description="Generating proof and submitting transaction"
           loading={isRegistering}
         >
-          <Stack gap="md" mt="md" align="center" py="xl">
-            <Loader size="lg" />
-            <Text size="sm" fw={500}>
-              Registering for asset {normalizedAssetId}...
-            </Text>
-            {registrationStep && (
-              <Text size="xs" c="dimmed">
-                {registrationStep}
-              </Text>
-            )}
-            <Alert
-              icon={<IconInfoCircle size={16} />}
-              color="blue"
-              variant="light"
-            >
+          <ProcessingBody
+            message={
+              <>
+                <Text size="sm" fw={500}>
+                  Registering for asset {normalizedAssetId}...
+                </Text>
+                {registrationStep && (
+                  <Text size="xs" c="dimmed">
+                    {registrationStep}
+                  </Text>
+                )}
+              </>
+            }
+          >
+            <Alert icon={<IconInfoCircle size={16} />} color="blue">
               <Text size="xs">
                 This may take a moment while we generate the zero-knowledge
                 proof and submit the transaction to the blockchain.
               </Text>
             </Alert>
-          </Stack>
-        </Stepper.Step>
+          </ProcessingBody>
+        </WizardStepper.Step>
 
         {/* Step 3: Complete */}
-        <Stepper.Step label="Complete" description="Successfully registered">
-          <Stack gap="md" mt="md" align="center" py="xl">
-            <IconCheck size={64} color="green" stroke={1.5} />
-            <div style={{ textAlign: 'center' }}>
-              <Text size="lg" fw={500}>
-                Registration Successful!
-              </Text>
-              <Text size="sm" c="dimmed" mt="xs">
-                You can now receive and send this asset.
-              </Text>
-            </div>
-
+        <WizardStepper.Step
+          label="Complete"
+          description="Successfully registered"
+        >
+          <SuccessBody
+            title="Registration successful!"
+            subtitle="You can now receive and send this asset."
+          >
             {assetDetails && (
               <Paper p="md" withBorder w="100%">
                 <Stack gap="xs">
-                  <Text size="xs" c="dimmed" fw={500} tt="uppercase">
-                    Registered Asset
-                  </Text>
+                  <SectionLabel>Registered asset</SectionLabel>
                   <Text size="sm" fw={500}>
                     {assetDetails.name || `Asset ${normalizedAssetId}`}
                   </Text>
@@ -354,9 +350,7 @@ export function RegisterByAssetIdModal({
             {selectedKey && (
               <Paper p="md" withBorder w="100%">
                 <Stack gap="xs">
-                  <Text size="xs" c="dimmed" fw={500} tt="uppercase">
-                    Registered Account
-                  </Text>
+                  <SectionLabel>Registered account</SectionLabel>
                   <Text size="sm" fw={500}>
                     {selectedKey.alias}
                   </Text>
@@ -365,12 +359,25 @@ export function RegisterByAssetIdModal({
               </Paper>
             )}
 
+            <RecentChainRecordPanel
+              scope={
+                selectedKey
+                  ? {
+                      accountPublicKey: selectedKey.publicKey,
+                      assetId: normalizedAssetId,
+                    }
+                  : null
+              }
+              call="registerAccountAssets"
+              since={startedAt}
+            />
+
             <Group justify="center" mt="md">
               <Button onClick={handleClose}>Close</Button>
             </Group>
-          </Stack>
-        </Stepper.Step>
-      </Stepper>
+          </SuccessBody>
+        </WizardStepper.Step>
+      </WizardStepper>
 
       <AssetDetailsDrawer
         opened={detailsDrawerOpened}

@@ -1,5 +1,10 @@
+import { RoleClaimBadge, RoleRequirementNote } from '@/components/roles';
+import { pickStatuses } from '@/components/roles/roleClaimView';
 import { useChainLimits } from '@/hooks/useChainLimits';
 import { useConfidentialKey } from '@/hooks/useConfidentialKey';
+import { usePolymesh } from '@/hooks/usePolymesh';
+import { isHex32Lower, normalizeHexKey } from '@/utils/hex';
+import { shortenHex } from '@/utils/shortenHex';
 import {
   ActionIcon,
   Alert,
@@ -16,15 +21,79 @@ import {
 } from '@mantine/core';
 import type { UseFormReturnType } from '@mantine/form';
 import { IconInfoCircle, IconPlus, IconTrash } from '@tabler/icons-react';
-import { useMemo } from 'react';
-import type { FormValues } from '../types';
+import { useEffect, useMemo, useState } from 'react';
+import { prunePicks, registrationOption } from '../registrationOptions';
+import type { AccessControlValues, CreateAssetRoles } from '../types';
 
 interface AccessControlStepProps {
-  form: UseFormReturnType<FormValues>;
+  /** Any form with the auditor and mediator fields (Create Asset, or an asset's key change). */
+  form: UseFormReturnType<AccessControlValues>;
+  roles: CreateAssetRoles;
 }
 
-export function AccessControlStep({ form }: AccessControlStepProps) {
-  const { selectedKey, keys } = useConfidentialKey();
+/**
+ * The role claim status of each picked key of one role. Picks are never disabled for a missing
+ * claim: the status shows here, and "Create asset" stops a creation the chain would refuse.
+ */
+function PickedRoleStatuses({
+  role,
+  picked,
+  roles,
+}: {
+  role: 'Auditor' | 'Mediator';
+  picked: readonly string[];
+  roles: CreateAssetRoles;
+}) {
+  const statuses = pickStatuses(
+    role,
+    picked.map(normalizeHexKey),
+    roles.lookup,
+    !!roles.requirements?.[role],
+  ).filter((s) => s.badge);
+  if (statuses.length === 0) return null;
+  return (
+    <Stack gap={4} mt={-8}>
+      {statuses.map(({ encryptionKey, badge }) => (
+        <Group key={encryptionKey} gap="xs" wrap="nowrap">
+          <Text size="xs" truncate>
+            {roles.keyName(encryptionKey)}
+          </Text>
+          <RoleClaimBadge badge={badge} />
+        </Group>
+      ))}
+    </Stack>
+  );
+}
+
+/** The role claim status of one manually entered key, next to its field. */
+function ManualKeyStatus({
+  role,
+  value,
+  roles,
+}: {
+  role: 'Auditor' | 'Mediator';
+  value: string;
+  roles: CreateAssetRoles;
+}) {
+  const [status] = pickStatuses(
+    role,
+    [normalizeHexKey(value)],
+    roles.lookup,
+    !!roles.requirements?.[role],
+  );
+  if (!status?.badge || !isHex32Lower(status.encryptionKey)) {
+    return null;
+  }
+  return (
+    <div style={{ marginTop: 8 }}>
+      <RoleClaimBadge badge={status.badge} />
+    </div>
+  );
+}
+
+export function AccessControlStep({ form, roles }: AccessControlStepProps) {
+  const { selectedKey, keys, checkAllRegistrations } = useConfidentialKey();
+  const { polkadotApi } = usePolymesh();
   const { maxAuditors, maxMediators, maxEncryptionKeys } = useChainLimits();
   const {
     values,
@@ -52,13 +121,70 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
     maxEncryptionKeys - totalAuditors,
   );
 
-  // Prepare account options for multi-select
+  // Only a key registered on chain can be an auditor or mediator: check them all on entry.
+  const [registrationsChecked, setRegistrationsChecked] = useState(false);
+  useEffect(() => {
+    if (!polkadotApi) return;
+    let cancelled = false;
+    checkAllRegistrations({ polkadotApi })
+      .catch((error) => {
+        console.error('[Create Asset] Failed to check registrations:', error);
+      })
+      .finally(() => {
+        if (!cancelled) setRegistrationsChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [polkadotApi, checkAllRegistrations]);
+
+  // Prepare account options for multi-select. Keys that can't be picked are listed, disabled,
+  // with the reason.
   const accountOptions = useMemo(() => {
-    return keys.map((key) => ({
-      value: key.encryptionPublicKey,
-      label: key.alias || `${key.publicKey.substring(0, 12)}...`,
-    }));
-  }, [keys]);
+    return keys.map((key) => {
+      const name =
+        key.alias || shortenHex(key.publicKey, { head: 10, tail: 0 });
+      const { disabled, reason } = registrationOption(
+        key,
+        registrationsChecked,
+      );
+      return {
+        value: key.encryptionPublicKey,
+        label: reason ? `${name} (${reason})` : name,
+        disabled,
+      };
+    });
+  }, [keys, registrationsChecked]);
+  const hasRegisteredOption = accountOptions.some((o) => !o.disabled);
+
+  // Drop a picked key only once the chain confirms it is not registered, and say so. A failed
+  // lookup never removes a pick.
+  const [removedNote, setRemovedNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!registrationsChecked) return;
+    const removedNames: string[] = [];
+    for (const field of [
+      'selectedAuditorKeys',
+      'selectedMediatorKeys',
+    ] as const) {
+      const { kept, removed } = prunePicks(values[field], keys);
+      if (removed.length > 0) {
+        setFieldValue(field, kept);
+        removedNames.push(...removed.map((k) => `"${k.alias}"`));
+      }
+    }
+    if (removedNames.length > 0) {
+      setRemovedNote(
+        `Removed ${removedNames.join(', ')}: not registered on chain.`,
+      );
+    }
+  }, [registrationsChecked, keys, values, setFieldValue]);
+
+  const selectedKeyOption = selectedKey
+    ? registrationOption(selectedKey, registrationsChecked)
+    : null;
+  const selectedKeyRegistered =
+    !!selectedKeyOption && !selectedKeyOption.disabled;
 
   const auditorLimitReached = totalAuditors >= effectiveMaxAuditors;
   const mediatorLimitReached = totalMediators >= effectiveMaxMediators;
@@ -81,7 +207,7 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
 
   return (
     <Stack gap="md" mt="xl">
-      <Alert icon={<IconInfoCircle size={16} />} color="blue" variant="light">
+      <Alert icon={<IconInfoCircle size={16} />} color="blue">
         <Text size="sm">
           At least one <strong>auditor or mediator</strong> is required.
           <br />
@@ -99,29 +225,50 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
         </Text>
       </Alert>
 
+      {removedNote && (
+        <Alert
+          color="yellow"
+          withCloseButton
+          onClose={() => setRemovedNote(null)}
+        >
+          <Text size="sm">{removedNote}</Text>
+        </Alert>
+      )}
+
       {/* Use own key as auditor toggle */}
       {selectedKey && (
         <Paper p="md" withBorder>
           <Group justify="space-between">
             <div>
               <Text size="sm" fw={500}>
-                Use My Key as Auditor
+                Use my key as auditor
               </Text>
+              {selectedKeyOption?.disabled && (
+                <Text size="xs" c="dimmed">
+                  Your selected key can't be an auditor:{' '}
+                  {selectedKeyOption.reason}.
+                </Text>
+              )}
             </div>
             <Switch
               checked={values.selectedAuditorKeys.includes(
                 selectedKey.encryptionPublicKey,
               )}
               disabled={
-                // Disable when adding this key would exceed the effective auditor limit
-                !values.selectedAuditorKeys.includes(
+                // Disable for an unregistered key, or when adding this key would exceed the
+                // effective auditor limit
+                (!selectedKeyRegistered &&
+                  !values.selectedAuditorKeys.includes(
+                    selectedKey.encryptionPublicKey,
+                  )) ||
+                (!values.selectedAuditorKeys.includes(
                   selectedKey.encryptionPublicKey,
                 ) &&
-                values.selectedAuditorKeys.filter(
-                  (key: string) => key !== selectedKey.encryptionPublicKey,
-                ).length +
-                  values.auditors.length >=
-                  effectiveMaxAuditors
+                  values.selectedAuditorKeys.filter(
+                    (key: string) => key !== selectedKey.encryptionPublicKey,
+                  ).length +
+                    values.auditors.length >=
+                    effectiveMaxAuditors)
               }
               onChange={(e) => {
                 const isChecked = e.currentTarget.checked;
@@ -157,15 +304,18 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
             Auditors
           </Text>
           {totalAuditors > 0 && (
-            <Badge size="sm" circle>
+            <Badge variant="filled" circle>
               {totalAuditors}
             </Badge>
           )}
         </Group>
         <Text size="xs" c="dimmed" mb="xs">
-          Select <strong>Encryption Keys</strong> from your accounts or enter
-          manually
+          Select <strong>encryption keys</strong> from your accounts registered
+          on chain, or enter manually
         </Text>
+        <div style={{ marginBottom: 8 }}>
+          <RoleRequirementNote requirement={roles.requirements?.Auditor} />
+        </div>
 
         <Stack gap="md">
           {/* MultiSelect for account selection */}
@@ -173,9 +323,9 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
             label="Select from your accounts"
             description={auditorLimitDescription()}
             placeholder={
-              accountOptions.length > 0
+              hasRegisteredOption
                 ? 'Select accounts...'
-                : 'No accounts available'
+                : 'No registered accounts available'
             }
             data={accountOptions}
             searchable
@@ -198,6 +348,12 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
             </Text>
           )}
 
+          <PickedRoleStatuses
+            role="Auditor"
+            picked={values.selectedAuditorKeys}
+            roles={roles}
+          />
+
           {/* Manual input fields */}
           <div>
             <Text size="sm" mb="xs" mt={-8} fw={500}>
@@ -218,6 +374,11 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
                       clearFieldError(`auditors.${index}`);
                     }}
                   />
+                  <ManualKeyStatus
+                    role="Auditor"
+                    value={values.auditors[index]}
+                    roles={roles}
+                  />
                   <ActionIcon
                     color="red"
                     variant="subtle"
@@ -234,7 +395,7 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
                 onClick={() => insertListItem('auditors', '')}
                 disabled={auditorLimitReached}
               >
-                Add Auditor{' '}
+                Add auditor{' '}
                 {auditorLimitReached && `(Max ${effectiveMaxAuditors})`}
               </Button>
             </Stack>
@@ -249,15 +410,18 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
             Mediators
           </Text>
           {totalMediators > 0 && (
-            <Badge size="sm" circle>
+            <Badge variant="filled" circle>
               {totalMediators}
             </Badge>
           )}
         </Group>
         <Text size="xs" c="dimmed" mb="xs">
-          Select <strong>Encryption Keys</strong> from your accounts or enter
-          manually
+          Select <strong>encryption keys</strong> from your accounts registered
+          on chain, or enter manually
         </Text>
+        <div style={{ marginBottom: 8 }}>
+          <RoleRequirementNote requirement={roles.requirements?.Mediator} />
+        </div>
 
         <Stack gap="md">
           {/* MultiSelect for account selection */}
@@ -265,9 +429,9 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
             label="Select from your accounts"
             description={mediatorLimitDescription()}
             placeholder={
-              accountOptions.length > 0
+              hasRegisteredOption
                 ? 'Select accounts...'
-                : 'No accounts available'
+                : 'No registered accounts available'
             }
             data={accountOptions}
             searchable
@@ -289,6 +453,12 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
             </Text>
           )}
 
+          <PickedRoleStatuses
+            role="Mediator"
+            picked={values.selectedMediatorKeys}
+            roles={roles}
+          />
+
           {/* Manual input fields */}
           <div>
             <Text size="sm" mb="xs" mt={-8} fw={500}>
@@ -309,6 +479,11 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
                       clearFieldError(`mediators.${index}`);
                     }}
                   />
+                  <ManualKeyStatus
+                    role="Mediator"
+                    value={values.mediators[index]}
+                    roles={roles}
+                  />
                   <ActionIcon
                     color="red"
                     variant="subtle"
@@ -325,7 +500,7 @@ export function AccessControlStep({ form }: AccessControlStepProps) {
                 onClick={() => insertListItem('mediators', '')}
                 disabled={mediatorLimitReached}
               >
-                Add Mediator{' '}
+                Add mediator{' '}
                 {mediatorLimitReached && `(Max ${effectiveMaxMediators})`}
               </Button>
             </Stack>

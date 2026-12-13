@@ -1,5 +1,16 @@
-import { useConfidentialKey } from '@/hooks/useConfidentialKey';
+import { RoleClaimsTable } from '@/components/roles';
 import {
+  LOOKUP_FAILED_TEXT,
+  REQUIREMENTS_FAILED_TEXT,
+  WHO_GRANTS_TEXT,
+  assetRoleRows,
+  isHeldGreen,
+} from '@/components/roles/roleClaimView';
+import { useConfidentialKey } from '@/hooks/useConfidentialKey';
+import { isGated, refuses } from '@/services/confidential/roleClaims';
+import { shortenHex } from '@/utils/shortenHex';
+import {
+  Anchor,
   Code,
   Divider,
   Group,
@@ -9,13 +20,92 @@ import {
   Tooltip,
 } from '@mantine/core';
 import type { UseFormReturnType } from '@mantine/form';
-import type { CustomField, FormValues } from '../types';
+import type { CreateAssetRoles, CustomField, FormValues } from '../types';
 
 interface ReviewStepProps {
   form: UseFormReturnType<FormValues>;
+  roles: CreateAssetRoles;
 }
 
-export function ReviewStep({ form }: ReviewStepProps) {
+/** "Role checks the chain will make": shown only when this network gates a role. */
+export function RoleChecks({ roles }: { roles: CreateAssetRoles }) {
+  if (roles.requirementsFailed) {
+    return (
+      <Text size="xs" c="dimmed">
+        {REQUIREMENTS_FAILED_TEXT}{' '}
+        <Anchor component="button" size="xs" onClick={roles.retryRequirements}>
+          Retry
+        </Anchor>
+      </Text>
+    );
+  }
+  if (!roles.requirements || !isGated(roles.requirements)) return null;
+  const { lookup } = roles;
+  let body: React.ReactNode = null;
+  if (lookup.state === 'loading') {
+    body = (
+      <Text size="xs" c="dimmed">
+        Checking…
+      </Text>
+    );
+  } else if (lookup.state === 'failed') {
+    body = (
+      <Text size="xs" c="yellow">
+        {LOOKUP_FAILED_TEXT}{' '}
+        <Anchor component="button" size="xs" onClick={roles.retry}>
+          Retry
+        </Anchor>
+      </Text>
+    );
+  } else if (lookup.state === 'ready') {
+    const { value } = lookup;
+    const creator = value.rows.find((r) => r.role === 'AssetCreator');
+    const anyRefused = value.rows.some((r) => r.status && refuses(r.status));
+    body = (
+      <>
+        <RoleClaimsTable
+          rows={assetRoleRows(value, (row) =>
+            roles.keyName(row.encryptionKey ?? ''),
+          )}
+        />
+        {value.requirements.AssetCreator &&
+          isHeldGreen(creator?.status, value.chainNowMs) && (
+            <Text size="xs" c="green" opacity={0.8}>
+              Your identity holds this network's asset creator claim.
+            </Text>
+          )}
+        {anyRefused && (
+          <Text size="xs" c="dimmed">
+            {WHO_GRANTS_TEXT}
+          </Text>
+        )}
+        {anyRefused && (
+          <Anchor
+            component="button"
+            size="xs"
+            onClick={roles.retry}
+            data-testid="role-checks-again"
+            style={{ alignSelf: 'flex-start' }}
+          >
+            Check again (after an issuer has added the claim)
+          </Anchor>
+        )}
+      </>
+    );
+  }
+  return (
+    <Paper p="md" withBorder>
+      <Stack gap="sm">
+        <Text size="sm" fw={500} c="dimmed">
+          Role checks the chain will make
+        </Text>
+        {body}
+      </Stack>
+    </Paper>
+  );
+}
+
+export function ReviewStep({ form, roles }: ReviewStepProps) {
   const { values } = form;
   const { keys } = useConfidentialKey();
 
@@ -24,11 +114,11 @@ export function ReviewStep({ form }: ReviewStepProps) {
       <Paper p="md" withBorder>
         <Stack gap="sm">
           <Text size="sm" fw={500} c="dimmed">
-            Asset Details
+            Asset details
           </Text>
           <Group justify="space-between"></Group>
           <Group justify="space-between">
-            <Text size="sm">Asset Type:</Text>
+            <Text size="sm">Asset type:</Text>
             <Text size="sm" fw={500}>
               {values.assetType}
             </Text>
@@ -107,7 +197,7 @@ export function ReviewStep({ form }: ReviewStepProps) {
             <>
               <Divider />
               <Text size="sm" fw={500} c="dimmed">
-                Custom Fields
+                Custom fields
               </Text>
               {values.customFields
                 .filter((f: CustomField) => f.key && f.value)
@@ -127,7 +217,7 @@ export function ReviewStep({ form }: ReviewStepProps) {
       <Paper p="md" withBorder>
         <Stack gap="sm">
           <Text size="sm" fw={500} c="dimmed">
-            Access Control
+            Access control
           </Text>
           <div>
             <Text size="sm" mb={4}>
@@ -154,7 +244,7 @@ export function ReviewStep({ form }: ReviewStepProps) {
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {m.substring(0, 40)}...{' '}
+                        {shortenHex(m, { head: 38, tail: 0 })}{' '}
                         {account?.alias && `(${account.alias})`}
                       </Code>
                     </Tooltip>
@@ -170,7 +260,7 @@ export function ReviewStep({ form }: ReviewStepProps) {
                         textOverflow: 'ellipsis',
                       }}
                     >
-                      {m.substring(0, 40)}...
+                      {shortenHex(m, { head: 38, tail: 0 })}
                     </Code>
                   </Tooltip>
                 ))}
@@ -196,7 +286,7 @@ export function ReviewStep({ form }: ReviewStepProps) {
                         textOverflow: 'ellipsis',
                       }}
                     >
-                      {a.substring(0, 40)}...{' '}
+                      {shortenHex(a, { head: 38, tail: 0 })}{' '}
                       {account?.alias && `(${account.alias})`}
                     </Code>
                   </Tooltip>
@@ -212,7 +302,7 @@ export function ReviewStep({ form }: ReviewStepProps) {
                       textOverflow: 'ellipsis',
                     }}
                   >
-                    {a.substring(0, 40)}...
+                    {shortenHex(a, { head: 38, tail: 0 })}
                   </Code>
                 </Tooltip>
               ))}
@@ -220,6 +310,8 @@ export function ReviewStep({ form }: ReviewStepProps) {
           </div>
         </Stack>
       </Paper>
+
+      <RoleChecks roles={roles} />
     </Stack>
   );
 }

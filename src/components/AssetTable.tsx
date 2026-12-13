@@ -1,12 +1,27 @@
+import { accountStateMessage } from '@/services/confidential/helpers';
 import type { DisplayAsset } from '@/types/asset';
-import { ActionIcon, Badge, Group, Table, Text, Tooltip } from '@mantine/core';
+import {
+  ActionIcon,
+  Badge,
+  Group,
+  Stack,
+  Table,
+  Text,
+  Tooltip,
+} from '@mantine/core';
 import React from 'react';
+import { StateHealthPanel } from './StateHealthPanel';
+import { FrozenBadge } from './asset-admin/FrozenBadge';
 
 interface AssetAction {
   label: string;
   icon: React.ReactNode;
   onClick: () => void;
   color?: string;
+  /** When set, the action is disabled and this explains why. */
+  disabledReason?: string;
+  /** What the action does, shown in its tooltip (default: the label). */
+  tooltip?: string;
 }
 
 interface AssetTableProps {
@@ -20,6 +35,8 @@ interface AssetTableProps {
   onSort?: (field: string) => void;
   sortField?: string;
   sortDirection?: 'asc' | 'desc';
+  /** The chain's block time, for the state health ETA. */
+  blockTimeMs?: number;
 }
 
 export const AssetTable: React.FC<AssetTableProps> = ({
@@ -33,6 +50,7 @@ export const AssetTable: React.FC<AssetTableProps> = ({
   onSort,
   sortField,
   sortDirection,
+  blockTimeMs = 6000,
 }) => {
   const renderSortableHeader = (field: string, label: string) => (
     <Table.Th
@@ -58,7 +76,7 @@ export const AssetTable: React.FC<AssetTableProps> = ({
             {renderSortableHeader('type', 'Type')}
             {renderSortableHeader(
               showTotalSupply ? 'totalSupply' : 'balance',
-              showTotalSupply ? 'Total Supply' : 'Balance',
+              showTotalSupply ? 'Total supply' : 'Balance',
             )}
             <Table.Th>ID</Table.Th>
             {showRegisteredStatus && <Table.Th>Status</Table.Th>}
@@ -78,9 +96,12 @@ export const AssetTable: React.FC<AssetTableProps> = ({
                 onClick={() => onViewDetails(asset)}
               >
                 <Table.Td>
-                  <Text size="sm" fw={500}>
-                    {asset.name}
-                  </Text>
+                  <Group gap={6} wrap="nowrap">
+                    <Text size="sm" fw={500}>
+                      {asset.name}
+                    </Text>
+                    <FrozenBadge assetId={asset.id} />
+                  </Group>
                 </Table.Td>
                 <Table.Td>
                   <Text size="sm" c="dimmed">
@@ -99,9 +120,37 @@ export const AssetTable: React.FC<AssetTableProps> = ({
                     <Text size="sm" fw={600}>
                       {asset.totalSupply || '0'}
                     </Text>
+                  ) : asset.stateStatus === 'pendingUnknown' ||
+                    asset.stateStatus === 'stale' ? (
+                    <Stack gap={4}>
+                      {asset.balanceNote && (
+                        <Text size="sm" fw={600} c="dimmed">
+                          {asset.balanceNote}
+                        </Text>
+                      )}
+                      <StateHealthPanel
+                        status={asset.stateStatus}
+                        health={asset.stateHealth}
+                        blockTimeMs={blockTimeMs}
+                        checking={!!asset.checkingStateHealth}
+                        handedOver={asset.handedOver}
+                        compact
+                      />
+                    </Stack>
                   ) : asset.balance ? (
-                    <Text size="sm" fw={600}>
-                      {hideBalances ? '••••••' : asset.balance}
+                    <Stack gap={2}>
+                      <Text size="sm" fw={600}>
+                        {hideBalances ? '••••••' : asset.balance}
+                      </Text>
+                      {accountStateMessage(asset.stateStatus) && (
+                        <Text size="xs" c="yellow.7">
+                          {accountStateMessage(asset.stateStatus)}
+                        </Text>
+                      )}
+                    </Stack>
+                  ) : accountStateMessage(asset.stateStatus) ? (
+                    <Text size="xs" c="red.7">
+                      {accountStateMessage(asset.stateStatus)}
                     </Text>
                   ) : (
                     <Text size="sm" c="dimmed">
@@ -115,22 +164,45 @@ export const AssetTable: React.FC<AssetTableProps> = ({
                 {showRegisteredStatus && (
                   <Table.Td>
                     {asset.isRegistered && (
-                      <Badge variant="dot" color="green" size="sm">
+                      <Badge variant="dot" color="green">
                         Registered
                       </Badge>
                     )}
                   </Table.Td>
                 )}
+                {showActionsColumn && actions.length === 0 && <Table.Td />}
                 {showActionsColumn && actions.length > 0 && (
                   <Table.Td>
                     <Group justify="flex-end" gap="xs">
                       {actions.map((action) => (
-                        <Tooltip key={action.label} label={action.label}>
+                        <Tooltip
+                          multiline
+                          maw={280}
+                          key={action.label}
+                          label={
+                            action.disabledReason
+                              ? `${action.label}: ${action.disabledReason}`
+                              : action.tooltip
+                                ? `${action.label}: ${action.tooltip}`
+                                : action.label
+                          }
+                        >
+                          {/* `data-disabled` instead of `disabled`: a disabled button gets
+                              no mouse events, so its tooltip would not show. */}
                           <ActionIcon
                             variant="light"
                             color={action.color}
+                            data-disabled={
+                              action.disabledReason ? true : undefined
+                            }
+                            aria-disabled={!!action.disabledReason}
+                            aria-label={action.label}
                             onClick={(e) => {
                               e.stopPropagation();
+                              if (action.disabledReason) {
+                                e.preventDefault();
+                                return;
+                              }
                               action.onClick();
                             }}
                           >
