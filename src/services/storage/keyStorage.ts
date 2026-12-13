@@ -5,22 +5,20 @@
  * Uses account public key as the unique identifier.
  */
 
+import { renameKeyFile } from '@/services/confidential/keyManager';
 import type { AnyConfidentialKeyRecord } from '@/types/storage';
-
-const STORAGE_PREFIX = 'polymesh_confidential_key_';
+import { KEY_RECORD_PREFIX, keyRecordKey } from './keys';
+import { isStoredKeyRecord } from './keyValidation';
+import { listByPrefix, writeJson } from './localStore';
 
 /**
  * Save DART key to localStorage
  */
 export const saveKey = (keyRecord: AnyConfidentialKeyRecord): void => {
-  const storageKey = `${STORAGE_PREFIX}${keyRecord.public.account}`;
-
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(keyRecord));
-  } catch (error) {
-    console.error('Failed to save key to localStorage:', error);
-    throw new Error('Failed to save confidential key. Storage may be full.');
-  }
+  writeJson(keyRecordKey(keyRecord.public.account), keyRecord, {
+    onFull: 'throw',
+    what: 'confidential key',
+  });
 };
 
 /**
@@ -28,7 +26,7 @@ export const saveKey = (keyRecord: AnyConfidentialKeyRecord): void => {
  * Used for password changes or metadata updates
  */
 export const updateKey = (keyRecord: AnyConfidentialKeyRecord): void => {
-  const storageKey = `${STORAGE_PREFIX}${keyRecord.public.account}`;
+  const storageKey = keyRecordKey(keyRecord.public.account);
 
   if (!localStorage.getItem(storageKey)) {
     throw new Error('Key not found for update');
@@ -43,7 +41,7 @@ export const updateKey = (keyRecord: AnyConfidentialKeyRecord): void => {
 export const getKey = (
   accountPublicKey: string,
 ): AnyConfidentialKeyRecord | null => {
-  const storageKey = `${STORAGE_PREFIX}${accountPublicKey}`;
+  const storageKey = keyRecordKey(accountPublicKey);
 
   try {
     const stored = localStorage.getItem(storageKey);
@@ -51,7 +49,8 @@ export const getKey = (
       return null;
     }
 
-    return JSON.parse(stored) as AnyConfidentialKeyRecord;
+    const record: unknown = JSON.parse(stored);
+    return isStoredKeyRecord(record) ? record : null;
   } catch (error) {
     console.error('Failed to retrieve key from localStorage:', error);
     return null;
@@ -70,7 +69,7 @@ export const getKeyByName = (name: string): AnyConfidentialKeyRecord | null => {
  * Delete a key from localStorage by account public key
  */
 export const deleteKey = (accountPublicKey: string): boolean => {
-  const storageKey = `${STORAGE_PREFIX}${accountPublicKey}`;
+  const storageKey = keyRecordKey(accountPublicKey);
 
   try {
     localStorage.removeItem(storageKey);
@@ -82,30 +81,24 @@ export const deleteKey = (accountPublicKey: string): boolean => {
 };
 
 /**
- * Get all stored keys by iterating through localStorage
- */
-/**
- * Get all stored keys by iterating through localStorage
+ * Get all stored keys (DART v1 records and legacy ones) by iterating through
+ * localStorage. Records that aren't valid are skipped.
  */
 export const listKeys = (): AnyConfidentialKeyRecord[] => {
-  const keys: AnyConfidentialKeyRecord[] = [];
-
   try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(STORAGE_PREFIX)) {
-        const stored = localStorage.getItem(key);
-        if (stored) {
-          const record = JSON.parse(stored) as AnyConfidentialKeyRecord;
-          keys.push(record);
-        }
+    return listByPrefix(KEY_RECORD_PREFIX, (stored, key) => {
+      try {
+        const record: unknown = JSON.parse(stored);
+        return isStoredKeyRecord(record) ? record : null;
+      } catch {
+        console.error(`Skipping unreadable key record ${key}`);
+        return null;
       }
-    }
+    }).map((r) => r.value);
   } catch (error) {
     console.error('Failed to list keys from localStorage:', error);
+    return [];
   }
-
-  return keys;
 };
 
 /**
@@ -126,8 +119,12 @@ export const updateName = (
   }
 
   try {
-    // Update the record
+    // Update the record. A v2 record's key file carries the name too (in
+    // clear, so no password is needed): keep them the same for export.
     key.name = newName;
+    if (key.version === 2) {
+      key.keyFile = renameKeyFile(key.keyFile, newName);
+    }
     saveKey(key);
 
     return true;
@@ -149,22 +146,4 @@ export const keyExists = (name: string): boolean => {
  */
 export const keyExistsByPublicKey = (accountPublicKey: string): boolean => {
   return getKey(accountPublicKey) !== null;
-};
-
-/**
- * Clear all confidential keys from storage (use with caution!)
- */
-export const clearAllKeys = (): void => {
-  const keysToRemove: string[] = [];
-
-  // Collect all keys with our prefix
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (key?.startsWith(STORAGE_PREFIX)) {
-      keysToRemove.push(key);
-    }
-  }
-
-  // Remove them
-  keysToRemove.forEach((key) => localStorage.removeItem(key));
 };

@@ -2,77 +2,70 @@
  * Validation utilities for confidential key storage
  */
 
-import type { AnyConfidentialKeyRecord } from '@/types/storage';
+import type {
+  AnyConfidentialKeyRecord,
+  ConfidentialKeyRecordV2,
+  LegacyConfidentialKeyRecord,
+} from '@/types/storage';
+import { isValidAccountIndex } from '@/workers/dartProtocol';
+
+type Loose = Record<string, unknown>;
+
+function isObject(value: unknown): value is Loose {
+  return value !== null && typeof value === 'object';
+}
+
+function hasPublicKeys(record: Loose): boolean {
+  const pub = record.public;
+  return (
+    isObject(pub) &&
+    typeof pub.account === 'string' &&
+    typeof pub.encryption === 'string' &&
+    pub.account.startsWith('0x') &&
+    pub.encryption.startsWith('0x')
+  );
+}
+
+function hasCommonFields(record: Loose): boolean {
+  return (
+    typeof record.name === 'string' &&
+    hasPublicKeys(record) &&
+    isObject(record.metadata) &&
+    typeof record.metadata.created === 'number'
+  );
+}
 
 /**
- * Type guard to validate if data matches the expected key record format
- * Performs comprehensive validation of all required fields and structure
+ * True for a key record stored before DART v1 (version 1, an encrypted v0.1
+ * seed). DART v1 can't use these keys.
  */
-export function isValidKeyRecord(
+export function isLegacyKeyRecord(
+  data: unknown,
+): data is LegacyConfidentialKeyRecord {
+  if (!isObject(data) || data.version !== 1 || !hasCommonFields(data)) {
+    return false;
+  }
+  const priv = data.private;
+  return (
+    isObject(priv) &&
+    priv.format === 'seed-hex' &&
+    typeof priv.data === 'string'
+  );
+}
+
+/** True for a DART v1 key record (version 2, holding a DART key file). */
+export function isKeyRecordV2(data: unknown): data is ConfidentialKeyRecordV2 {
+  if (!isObject(data) || data.version !== 2 || !hasCommonFields(data)) {
+    return false;
+  }
+  const account = data.account;
+  const accountOk = account === null || isValidAccountIndex(account);
+  return typeof data.keyFile === 'string' && accountOk;
+}
+
+/** True for any record this app can list: a v2 record or a legacy one. */
+export function isStoredKeyRecord(
   data: unknown,
 ): data is AnyConfidentialKeyRecord {
-  if (!data || typeof data !== 'object') return false;
-
-  const record = data as Partial<AnyConfidentialKeyRecord>;
-
-  // Check required top-level fields
-  if (
-    !record.version ||
-    !record.name ||
-    !record.public ||
-    !record.private ||
-    !record.metadata
-  ) {
-    return false;
-  }
-
-  // Validate version
-  if (record.version !== 1) {
-    return false;
-  }
-
-  // Validate public keys
-  if (
-    typeof record.public.account !== 'string' ||
-    typeof record.public.encryption !== 'string' ||
-    !record.public.account.startsWith('0x') ||
-    !record.public.encryption.startsWith('0x')
-  ) {
-    return false;
-  }
-
-  // Validate private key structure
-  if (
-    record.private.format !== 'seed-hex' ||
-    typeof record.private.data !== 'string'
-  ) {
-    return false;
-  }
-
-  // Validate encryption type
-  if (record.private.encryption !== 'scrypt-xsalsa20-poly1305') {
-    return false;
-  }
-
-  // Validate encryption fields
-  const encPrivate = record.private as {
-    encryption: 'scrypt-xsalsa20-poly1305';
-    kdf?: { function?: string };
-    cipher?: { algorithm?: string };
-  };
-  if (
-    !encPrivate.kdf ||
-    !encPrivate.cipher ||
-    encPrivate.kdf.function !== 'scrypt' ||
-    encPrivate.cipher.algorithm !== 'xsalsa20-poly1305'
-  ) {
-    return false;
-  }
-
-  // Validate metadata
-  if (typeof record.metadata.created !== 'number') {
-    return false;
-  }
-
-  return true;
+  return isKeyRecordV2(data) || isLegacyKeyRecord(data);
 }

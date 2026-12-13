@@ -6,42 +6,88 @@
  * Additional details should be queried from chain
  */
 
-import type { SettlementRecord } from '@/types/settlement';
+import type { SettlementRecord, SettlementRole } from '@/types/settlement';
+import { settlementKey, settlementsPrefix } from './keys';
+import { listByPrefix, writeText } from './localStore';
 
-const SETTLEMENT_PREFIX = 'polymesh_settlement_';
+const SETTLEMENT_ROLES: readonly SettlementRole[] = [
+  'sender',
+  'receiver',
+  'mediator',
+  'auditor',
+];
+
+// ============================================================================
+// (De)serialisation
+// ============================================================================
+
+/**
+ * JSON for a settlement record. A `bigint` (which `JSON.stringify` refuses) is written as its
+ * decimal string.
+ */
+export function serializeSettlementRecord(record: SettlementRecord): string {
+  return JSON.stringify(record, (_key, value: unknown) =>
+    typeof value === 'bigint' ? value.toString() : value,
+  );
+}
+
+/**
+ * Parses a stored settlement record. Returns `null` (and warns) for anything that isn't a
+ * well-formed version 1 record, so that one bad entry can't break the settlement list.
+ */
+export function parseSettlementRecord(json: string): SettlementRecord | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    console.warn('Dropping a settlement record that is not valid JSON.');
+    return null;
+  }
+  const r = value as Partial<SettlementRecord> | null;
+  const valid =
+    !!r &&
+    typeof r === 'object' &&
+    r.version === 1 &&
+    typeof r.settlementId === 'string' &&
+    /^(0x)?[0-9a-fA-F]{64}$/.test(r.settlementId) &&
+    typeof r.accountPublicKey === 'string' &&
+    typeof r.genesisHash === 'string' &&
+    Array.isArray(r.roles) &&
+    r.roles.every((role) => SETTLEMENT_ROLES.includes(role)) &&
+    typeof r.createdAt === 'number' &&
+    (r.outcomeUnknown === undefined || typeof r.outcomeUnknown === 'boolean');
+  if (!valid) {
+    console.warn('Dropping a malformed or unsupported settlement record.');
+    return null;
+  }
+  return {
+    version: 1,
+    settlementId: r.settlementId!,
+    accountPublicKey: r.accountPublicKey!,
+    genesisHash: r.genesisHash!,
+    roles: [...r.roles!],
+    createdAt: r.createdAt!,
+    ...(r.outcomeUnknown ? { outcomeUnknown: true } : {}),
+  };
+}
 
 // ============================================================================
 // Settlement Record Storage
 // ============================================================================
 
 /**
- * Generate storage key for settlement record
- * Format: polymesh_settlement_{genesisHash}_{accountPublicKey}_{settlementId}
- */
-const getSettlementStorageKey = (
-  settlementId: string,
-  accountPublicKey: string,
-  genesisHash: string,
-): string => {
-  return `${SETTLEMENT_PREFIX}${genesisHash}_${accountPublicKey}_${settlementId}`;
-};
-
-/**
  * Save settlement record
  */
 export const saveSettlement = (record: SettlementRecord): void => {
-  const storageKey = getSettlementStorageKey(
-    record.settlementId,
-    record.accountPublicKey,
-    record.genesisHash,
+  writeText(
+    settlementKey(
+      record.genesisHash,
+      record.accountPublicKey,
+      record.settlementId,
+    ),
+    serializeSettlementRecord(record),
+    { onFull: 'throw', what: 'settlement record' },
   );
-
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(record));
-  } catch (error) {
-    console.error('Failed to save settlement record:', error);
-    throw new Error('Failed to save settlement record. Storage may be full.');
-  }
 };
 
 /**
@@ -52,11 +98,7 @@ export const getSettlement = (
   accountPublicKey: string,
   genesisHash: string,
 ): SettlementRecord | null => {
-  const storageKey = getSettlementStorageKey(
-    settlementId,
-    accountPublicKey,
-    genesisHash,
-  );
+  const storageKey = settlementKey(genesisHash, accountPublicKey, settlementId);
 
   try {
     const stored = localStorage.getItem(storageKey);
@@ -64,7 +106,7 @@ export const getSettlement = (
       return null;
     }
 
-    return JSON.parse(stored) as SettlementRecord;
+    return parseSettlementRecord(stored);
   } catch (error) {
     console.error('Failed to retrieve settlement record:', error);
     return null;
@@ -79,11 +121,7 @@ export const deleteSettlement = (
   accountPublicKey: string,
   genesisHash: string,
 ): boolean => {
-  const storageKey = getSettlementStorageKey(
-    settlementId,
-    accountPublicKey,
-    genesisHash,
-  );
+  const storageKey = settlementKey(genesisHash, accountPublicKey, settlementId);
 
   try {
     localStorage.removeItem(storageKey);
@@ -102,53 +140,16 @@ export const listSettlementsByAccount = (
   accountPublicKey: string,
   genesisHash: string,
 ): SettlementRecord[] => {
-  const settlements: SettlementRecord[] = [];
-  const prefix = `${SETTLEMENT_PREFIX}${genesisHash}_${accountPublicKey}_`;
-
+  let settlements: SettlementRecord[] = [];
   try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(prefix)) {
-        const stored = localStorage.getItem(key);
-        if (stored) {
-          const settlement = JSON.parse(stored) as SettlementRecord;
-          settlements.push(settlement);
-        }
-      }
-    }
+    settlements = listByPrefix(
+      settlementsPrefix(genesisHash, accountPublicKey),
+      parseSettlementRecord,
+    ).map((r) => r.value);
   } catch (error) {
     console.error('Failed to list settlement records:', error);
   }
 
   // Sort by createdAt descending (newest first)
   return settlements.sort((a, b) => b.createdAt - a.createdAt);
-};
-
-/**
- * Update settlement record
- */
-export const updateSettlement = (record: SettlementRecord): boolean => {
-  try {
-    saveSettlement(record);
-    return true;
-  } catch (error) {
-    console.error('Failed to update settlement record:', error);
-    return false;
-  }
-};
-
-/**
- * Clear all settlement records (use with caution!)
- */
-export const clearAllSettlements = (): void => {
-  const keysToRemove: string[] = [];
-
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    if (key?.startsWith(SETTLEMENT_PREFIX)) {
-      keysToRemove.push(key);
-    }
-  }
-
-  keysToRemove.forEach((key) => localStorage.removeItem(key));
 };
