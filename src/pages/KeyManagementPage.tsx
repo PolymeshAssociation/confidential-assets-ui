@@ -4,72 +4,86 @@ import {
   GenerateKeyModal,
   ImportKeyModal,
   RenameKeyModal,
-  TruncatedKey,
 } from '@/components';
+import { ViewModeSwitch } from '@/components/ListToolbar';
+import { confirmAction } from '@/components/common/confirmAction';
+import { AddAccountModal } from '@/components/key/AddAccountModal';
+import { KeyCard } from '@/components/key/KeyCard';
+import { KeyTable } from '@/components/key/KeyTable';
+import type {
+  KeyListHandlers,
+  KeyListItem,
+} from '@/components/key/keyListItem';
+import { RecoveryModal } from '@/components/recovery/RecoveryModal';
+import type { RecoveryMode } from '@/components/recovery/recoveryCopy';
+import { KEY_REGISTRATION_NOTE } from '@/components/roles/roleClaimView';
+import { sortKeysForDisplay } from '@/context/confidential-key/keyList';
 import type { ConfidentialKey } from '@/context/confidential-key/types';
+import { SignerChangedError } from '@/context/transaction';
+import { useChainRecordStore } from '@/hooks/useChainRecords';
 import { useConfidentialKey } from '@/hooks/useConfidentialKey';
 import { useNotification } from '@/hooks/useNotification';
 import { usePolymesh } from '@/hooks/usePolymesh';
-import { useTransaction } from '@/hooks/useTransaction';
-import { registerConfidentialAccount } from '@/services/confidential';
 import {
-  ActionIcon,
+  useIdentitiesRoleClaims,
+  useRoleRequirements,
+} from '@/hooks/useRoleClaims';
+import { useTransaction } from '@/hooks/useTransaction';
+import { registerConfidentialAccount } from '@/services/confidential/registerAccount';
+import {
+  listRecoverableAssets,
+  listRegisteredAssetIds,
+} from '@/services/confidential/stateRecovery';
+import { getErrorMessage, isPasswordEntryCancelled } from '@/utils/error';
+import { pluralWord } from '@/utils/formatText';
+import {
   Alert,
-  Badge,
-  Box,
   Button,
-  Card,
   Container,
-  Divider,
-  FileButton,
   Group,
-  SegmentedControl,
+  Modal,
   SimpleGrid,
   Stack,
-  Table,
   Text,
   TextInput,
   Title,
-  Tooltip,
 } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import {
+  IconAlertTriangle,
   IconCloudUpload,
-  IconDownload,
-  IconEdit,
   IconFileImport,
-  IconLayoutGrid,
-  IconList,
-  IconLock,
   IconPlus,
+  IconRefresh,
+  IconRestore,
   IconSearch,
-  IconShieldCheck,
-  IconTrash,
   IconUserShield,
 } from '@tabler/icons-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 export function KeyManagementPage() {
   const {
     keys,
     selectedKey,
     selectKey,
+    isKeyRefused,
     executeWithKey,
-    isInitialized,
+    legacyKeys,
     lockKey,
     deleteKey,
     renameKey,
     updateRegistrationStatus,
     checkAllRegistrations,
     changeKeyPassword,
-    isKeyEncrypted,
+    verifyKeyPassword,
     keepUnlocked,
     exportKey,
   } = useConfidentialKey();
 
-  const { showSuccess, showError } = useNotification();
+  const { showSuccess, showError, showWarning } = useNotification();
   const { sdk, polkadotApi, selectedAccount } = usePolymesh();
-  const { submitTransaction } = useTransaction();
+  const { bindSigner } = useTransaction();
+  const chainRecords = useChainRecordStore();
 
   // View state
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -81,30 +95,111 @@ export function KeyManagementPage() {
 
   // Generation form state
   const [isRegistering, setIsRegistering] = useState(false);
-  const [selectedImportFile, setSelectedImportFile] = useState<File | null>(
-    null,
-  );
-  const importFileResetRef = useRef<() => void>(null);
+
+  // "Add account": the key whose recovery phrase it is opened for.
+  const [addAccountSource, setAddAccountSource] =
+    useState<ConfidentialKey | null>(null);
+
+  // Recovery: the prompts after an import or an added account (one per key, in turn), and the
+  // dialog.
+  const [importPrompts, setImportPrompts] = useState<
+    { key: ConfidentialKey; assetIds: string[] }[]
+  >([]);
+  const [recovery, setRecovery] = useState<{
+    mode: RecoveryMode;
+    assetIds: string[];
+  } | null>(null);
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const importPrompt = importPrompts[0] ?? null;
+
+  /**
+   * After keys were imported or added: the registration check, and for each key registered on
+   * chain with no usable state here, a recovery prompt. Recovery never starts by itself (it
+   * needs the password, and the user should see what it reads first).
+   */
+  const afterKeysAdded = (added: ConfidentialKey[]) => {
+    if (!polkadotApi || added.length === 0) return;
+    checkAllRegistrations({ polkadotApi }).catch((error) => {
+      console.error('Failed to check registrations after adding keys:', error);
+    });
+    for (const key of added) {
+      listRecoverableAssets({
+        polkadotApi,
+        accountPublicKey: key.publicKey,
+      })
+        .then((assetIds) => {
+          if (assetIds.length > 0) {
+            setImportPrompts((prev) => [...prev, { key, assetIds }]);
+          }
+        })
+        .catch((error: unknown) => {
+          console.warn('Could not list recoverable assets:', error);
+        });
+    }
+  };
+
+  /** Verify state: every asset the chain lists for the selected key. */
+  const handleVerifyState = async (key: ConfidentialKey) => {
+    if (!polkadotApi || selectedKey?.publicKey !== key.publicKey) return;
+    setVerifyLoading(true);
+    try {
+      const assetIds = await listRegisteredAssetIds(polkadotApi, key.publicKey);
+      setRecovery({ mode: 'verify', assetIds });
+    } catch (error) {
+      showError(
+        `Could not list this account's registrations: ${getErrorMessage(error)}`,
+      );
+    } finally {
+      setVerifyLoading(false);
+    }
+  };
 
   const [hasCheckedRegistrations, setHasCheckedRegistrations] = useState(false);
 
-  // Check registrations on mount
-  useEffect(() => {
-    async function checkRegistrations() {
-      if (!polkadotApi) return;
-      try {
-        await checkAllRegistrations({ polkadotApi });
-      } catch (error) {
-        console.error('[Key Management] Failed to check registrations:', error);
-      } finally {
-        setHasCheckedRegistrations(true);
-      }
+  // Check registrations on mount, and again on request after a failed lookup
+  const [isCheckingRegistrations, setIsCheckingRegistrations] = useState(false);
+  const runRegistrationCheck = useCallback(async () => {
+    if (!polkadotApi) return;
+    setIsCheckingRegistrations(true);
+    try {
+      await checkAllRegistrations({ polkadotApi });
+    } catch (error) {
+      console.error('[Key Management] Failed to check registrations:', error);
+    } finally {
+      setHasCheckedRegistrations(true);
+      setIsCheckingRegistrations(false);
     }
-    checkRegistrations();
   }, [polkadotApi, checkAllRegistrations]);
+  useEffect(() => {
+    runRegistrationCheck();
+  }, [runRegistrationCheck]);
 
-  // Filter keys
-  const filteredKeys = keys.filter((key) =>
+  // Role claims of the identities the keys are registered to: one read per identity, and only
+  // when the network gates the auditor or mediator role.
+  const roleRequirements = useRoleRequirements();
+  const requirements =
+    roleRequirements.lookup.state === 'ready'
+      ? roleRequirements.lookup.value.requirements
+      : null;
+  const keyRolesGated = !!(requirements?.Auditor || requirements?.Mediator);
+  const registeredDids = useMemo(
+    () =>
+      keyRolesGated
+        ? keys.flatMap((k) =>
+            typeof k.registeredDid === 'string' ? [k.registeredDid] : [],
+          )
+        : [],
+    [keys, keyRolesGated],
+  );
+  const { lookups: roleLookups } = useIdentitiesRoleClaims(registeredDids);
+  const keyRequirements = keyRolesGated ? requirements : null;
+
+  // Filter keys. Both views list them by name; legacy (pre-v1) keys come after the usable ones.
+  const allKeys = [
+    ...sortKeysForDisplay(keys),
+    ...sortKeysForDisplay(legacyKeys),
+  ];
+  const filteredKeys = allKeys.filter((key) =>
     key.alias.toLowerCase().includes(searchQuery.toLowerCase()),
   );
 
@@ -113,7 +208,7 @@ export function KeyManagementPage() {
       await lockKey();
       showSuccess('Key locked');
     } catch (error) {
-      showError(error instanceof Error ? error.message : 'Failed to lock key');
+      showError(getErrorMessage(error, 'Failed to lock key'));
     }
   };
 
@@ -121,15 +216,13 @@ export function KeyManagementPage() {
     try {
       await changeKeyPassword({ publicKey: key.publicKey });
     } catch (error) {
-      showError(
-        error instanceof Error ? error.message : 'Failed to change password',
-      );
+      showError(getErrorMessage(error, 'Failed to change password'));
     }
   };
 
   const handleRenameKey = (key: ConfidentialKey) => {
-    modals.open({
-      title: 'Rename Key',
+    const modalId: string = modals.open({
+      title: 'Rename key',
       children: (
         <RenameKeyModal
           keyToRename={key}
@@ -137,84 +230,73 @@ export function KeyManagementPage() {
             try {
               await renameKey({ publicKey: key.publicKey, newAlias });
               showSuccess(`Key renamed from "${key.alias}" to "${newAlias}"`);
-              modals.closeAll();
+              modals.close(modalId);
             } catch (error) {
-              showError(
-                error instanceof Error ? error.message : 'Failed to rename key',
-              );
+              showError(getErrorMessage(error, 'Failed to rename key'));
             }
           }}
-          onCancel={() => modals.closeAll()}
+          onCancel={() => modals.close(modalId)}
           onError={showError}
         />
       ),
     });
   };
 
-  const handleDeleteKey = async (key: ConfidentialKey) => {
-    // If key is encrypted, require password verification first
-    if (isKeyEncrypted({ publicKey: key.publicKey })) {
-      modals.open({
-        title: `Delete Key "${key.alias}"?`,
+  const afterDelete = (key: ConfidentialKey) => {
+    // Select another key if this was the selected one
+    if (selectedKey?.publicKey === key.publicKey) {
+      const nextKey = keys.find((k) => k.publicKey !== key.publicKey);
+      if (nextKey) {
+        selectKey({ publicKey: nextKey.publicKey });
+      }
+    }
+    showSuccess(`Key "${key.alias}" deleted`);
+  };
+
+  const handleDeleteKey = (key: ConfidentialKey) => {
+    if (!key.legacy) {
+      // Confirm with the password (so a passer-by can't delete a key), or, for a forgotten
+      // password or a key file that can't be opened, by typing the key's name
+      const modalId: string = modals.open({
+        title: `Delete key "${key.alias}"?`,
         children: (
           <DeleteKeyModal
             keyToDelete={key}
+            verifyKeyPassword={verifyKeyPassword}
             onDelete={async () => {
               await deleteKey({ publicKey: key.publicKey });
-
-              // Clear selection if this was the selected key
-              if (selectedKey?.publicKey === key.publicKey) {
-                const nextKey =
-                  keys.find((k) => k.publicKey !== key.publicKey)?.publicKey ||
-                  '';
-                if (nextKey) {
-                  selectKey({ publicKey: nextKey });
-                }
-              }
-
-              showSuccess(`Key "${key.alias}" deleted`);
-              modals.closeAll();
+              afterDelete(key);
+              modals.close(modalId);
             }}
-            onCancel={() => modals.closeAll()}
+            onCancel={() => modals.close(modalId)}
           />
         ),
       });
     } else {
-      // Unencrypted key - use standard confirmation modal
-      modals.openConfirmModal({
-        title: `Delete Key "${key.alias}"?`,
-        children: (
+      // A legacy key can't be opened by DART v1: confirm only
+      confirmAction({
+        title: `Delete key "${key.alias}"?`,
+        body: (
           <Stack gap="sm">
             <Text size="sm">
               Are you sure you want to delete the key "{key.alias}"? This action
               cannot be undone.
             </Text>
-            <Alert color="yellow" icon={<IconDownload size={16} />}>
-              We strongly recommend downloading a backup before deleting.
+            <Alert color="yellow" icon={<IconAlertTriangle size={16} />}>
+              This key was created before DART v1, which cannot use it. Delete
+              it only if you no longer need it with an earlier version of this
+              app.
             </Alert>
           </Stack>
         ),
-        labels: { confirm: 'Delete', cancel: 'Cancel' },
-        confirmProps: { color: 'red' },
+        confirmLabel: 'Delete',
+        confirmColor: 'red',
         onConfirm: async () => {
           try {
             await deleteKey({ publicKey: key.publicKey });
-
-            // Clear selection if this was the selected key
-            if (selectedKey?.publicKey === key.publicKey) {
-              const nextKey =
-                keys.find((k) => k.publicKey !== key.publicKey)?.publicKey ||
-                '';
-              if (nextKey) {
-                selectKey({ publicKey: nextKey });
-              }
-            }
-
-            showSuccess(`Key "${key.alias}" deleted`);
+            afterDelete(key);
           } catch (error) {
-            showError(
-              error instanceof Error ? error.message : 'Failed to delete key',
-            );
+            showError(getErrorMessage(error, 'Failed to delete key'));
           }
         },
       });
@@ -222,16 +304,17 @@ export function KeyManagementPage() {
   };
 
   const handleSelectKey = (key: ConfidentialKey) => {
+    if (key.legacy) return; // never selectable
     try {
       selectKey({ publicKey: key.publicKey });
     } catch (error) {
-      showError(
-        error instanceof Error ? error.message : 'Failed to select key',
-      );
+      showError(getErrorMessage(error, 'Failed to select key'));
     }
   };
 
   const handleRegisterAccount = async () => {
+    // Signed by the account selected now, whose identity the proof is for, or not at all.
+    const submit = bindSigner();
     if (!selectedAccount || !sdk) {
       showError('Please connect your wallet first');
       return;
@@ -258,12 +341,12 @@ export function KeyManagementPage() {
       const did = identity.did;
 
       await executeWithKey({
-        operation: async (accountKeys) => {
-          await registerConfidentialAccount({
+        operation: async (dart) => {
+          const registered = await registerConfidentialAccount({
             did,
             polkadotApi,
-            accountKeys,
-            submitTransaction,
+            dart,
+            submitTransaction: submit,
             onProofGenerating: () => {
               showSuccess('Generating proof... This may take a moment');
             },
@@ -271,6 +354,10 @@ export function KeyManagementPage() {
               showSuccess('Proof generated, submitting transaction');
             },
           });
+          // No completion step here (a notification only): the key's card shows the record.
+          chainRecords?.remember(registered.chainRecord, [
+            { accountPublicKey: registered.publicKeys.accountPublicKey },
+          ]);
         },
       });
 
@@ -280,64 +367,62 @@ export function KeyManagementPage() {
       });
       showSuccess(`Confidential account registered successfully to ${did}`);
     } catch (error) {
+      // The user closed the password prompt: nothing failed.
+      if (isPasswordEntryCancelled(error)) return;
+      // The wallet's account changed after the registration started: nothing was sent.
+      if (error instanceof SignerChangedError) {
+        showWarning(error.message);
+        return;
+      }
       console.error('Registration failed:', error);
-      showError(
-        error instanceof Error ? error.message : 'Failed to register account',
-      );
+      showError(getErrorMessage(error, 'Failed to register account'));
     } finally {
       setIsRegistering(false);
     }
   };
 
-  const handleExportKey = async (key: ConfidentialKey) => {
-    // If key is encrypted, require password verification first
-    if (isKeyEncrypted({ publicKey: key.publicKey })) {
-      modals.open({
-        title: `Export Key "${key.alias}"`,
-        children: (
-          <ExportKeyModal
-            keyToExport={key}
-            exportKey={exportKey}
-            onSuccess={() => {
-              showSuccess('Backup downloaded successfully');
-              modals.closeAll();
-            }}
-            onCancel={() => modals.closeAll()}
-            onError={(error: string) => {
-              showError(error);
-            }}
-          />
-        ),
-      });
-    } else {
-      // Unencrypted key - export directly
-      try {
-        const keyJson = exportKey({ publicKey: key.publicKey });
-        const blob = new Blob([keyJson], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `${key.alias.replace(/\s+/g, '_')}_backup.json`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-        showSuccess('Backup downloaded successfully');
-      } catch {
-        showError('Failed to export key');
-      }
-    }
+  const handleExportKey = (key: ConfidentialKey) => {
+    if (key.legacy) return;
+    const modalId: string = modals.open({
+      title: `Export key "${key.alias}"`,
+      children: (
+        <ExportKeyModal
+          keyToExport={key}
+          exportKey={exportKey}
+          verifyKeyPassword={verifyKeyPassword}
+          onSuccess={() => {
+            showSuccess('Key file downloaded');
+            modals.close(modalId);
+          }}
+          onCancel={() => modals.close(modalId)}
+        />
+      ),
+    });
   };
 
-  if (!isInitialized) {
-    return (
-      <Container size="xl" py="xl">
-        <Alert color="blue" title="Initializing">
-          Initializing WASM prover...
-        </Alert>
-      </Container>
-    );
-  }
+  // What both views show of each key, and what their actions do.
+  const items: KeyListItem[] = filteredKeys.map((key) => {
+    const selected = selectedKey?.publicKey === key.publicKey;
+    return {
+      key,
+      selected,
+      unlocked: selected && keepUnlocked,
+      refused: isKeyRefused(key.publicKey),
+      roleRequirements: keyRequirements,
+      roleLookup: key.registeredDid
+        ? roleLookups.get(key.registeredDid)
+        : undefined,
+    };
+  });
+  const handlers: KeyListHandlers = {
+    select: handleSelectKey,
+    lock: () => void handleLockKey(),
+    exportKey: handleExportKey,
+    rename: handleRenameKey,
+    changePassword: (key) => void handleChangePassword(key),
+    delete: handleDeleteKey,
+    addAccount: setAddAccountSource,
+  };
 
   return (
     <Container size="xl" py="xl">
@@ -345,36 +430,24 @@ export function KeyManagementPage() {
         {/* Header */}
         <Group justify="space-between">
           <div>
-            <Title order={2}>Confidential Account Management</Title>
+            <Title order={2}>Confidential account management</Title>
             <Text size="sm" c="dimmed" mt={4}>
               Manage your confidential accounts and encryption keys
             </Text>
           </div>
           <Group>
-            <FileButton
-              resetRef={importFileResetRef}
-              onChange={(file) => {
-                setSelectedImportFile(file);
-                setImportDialogOpen(true);
-              }}
-              accept="application/json"
+            <Button
+              leftSection={<IconFileImport size={20} />}
+              variant="light"
+              onClick={() => setImportDialogOpen(true)}
             >
-              {(props) => (
-                <Button
-                  {...props}
-                  leftSection={<IconFileImport size={20} />}
-                  variant="light"
-                >
-                  Import Key
-                </Button>
-              )}
-            </FileButton>
+              Import key
+            </Button>
             <Button
               leftSection={<IconPlus size={20} />}
               onClick={() => setGenerateDialogOpen(true)}
-              disabled={!isInitialized}
             >
-              Generate New Keys
+              Generate new keys
             </Button>
           </Group>
         </Group>
@@ -387,58 +460,87 @@ export function KeyManagementPage() {
             onChange={(e) => setSearchQuery(e.currentTarget.value)}
             style={{ flex: 1, maxWidth: 400 }}
           />
-          <SegmentedControl
+          <ViewModeSwitch
+            values={['grid', 'list']}
             value={viewMode}
-            onChange={(value) => setViewMode(value as 'grid' | 'list')}
-            data={[
-              {
-                value: 'grid',
-                label: (
-                  <Box
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <IconLayoutGrid size={20} />
-                  </Box>
-                ),
-              },
-              {
-                value: 'list',
-                label: (
-                  <Box
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <IconList size={20} />
-                  </Box>
-                ),
-              },
-            ]}
+            onChange={setViewMode}
           />
         </Group>
 
-        {/* Prominent alert for unregistered selected key */}
+        {legacyKeys.length > 0 && (
+          <Alert
+            color="yellow"
+            title="Unsupported keys from an earlier version"
+            icon={<IconAlertTriangle size={20} />}
+          >
+            <Text size="sm">
+              {legacyKeys.length === 1
+                ? 'One stored key was'
+                : `${legacyKeys.length} stored keys were`}{' '}
+              created before DART v1. DART v1 cannot use keys from earlier
+              versions: they can't be selected or unlocked. Create or import a
+              new key. You can rename or delete the old ones.
+            </Text>
+          </Alert>
+        )}
+
+        {/* The lookup failed: don't claim the key is unregistered */}
         {hasCheckedRegistrations &&
           selectedKey &&
-          !selectedKey.registeredDid && (
+          !selectedKey.registeredDid &&
+          selectedKey.registrationCheckFailed && (
+            <Alert
+              color="yellow"
+              title="Registration not checked"
+              icon={<IconAlertTriangle size={20} />}
+            >
+              <Group justify="space-between" align="center">
+                <Text size="sm">
+                  Could not check whether "{selectedKey.alias}" is registered on
+                  chain. Check the connection to the node, then check again.
+                </Text>
+                <Button
+                  variant="light"
+                  color="yellow"
+                  leftSection={<IconRefresh size={16} />}
+                  loading={isCheckingRegistrations}
+                  disabled={!polkadotApi}
+                  onClick={runRegistrationCheck}
+                >
+                  Check again
+                </Button>
+              </Group>
+            </Alert>
+          )}
+
+        {/* Prominent alert for an unregistered selected key (confirmed by the chain) */}
+        {hasCheckedRegistrations &&
+          selectedKey &&
+          !selectedKey.registeredDid &&
+          !selectedKey.registrationCheckFailed && (
             <Alert
               color="red"
-              title="Register Key On-Chain"
+              title="Register key on-chain"
               icon={<IconCloudUpload size={24} />}
               mb="md"
             >
               <Group justify="space-between" align="center">
-                <Text size="sm">
-                  Account "{selectedKey.alias}" need to be registered to an
-                  identity on-chain before it can be used for confidential
-                  transactions.
-                </Text>
+                <Stack gap={4} style={{ flex: 1 }}>
+                  <Text size="sm">
+                    Account "{selectedKey.alias}" needs to be registered to an
+                    identity on-chain before it can be used for confidential
+                    transactions.
+                  </Text>
+                  {keyRolesGated && (
+                    <Text
+                      size="xs"
+                      c="dimmed"
+                      data-testid="role-key-registration-note"
+                    >
+                      {KEY_REGISTRATION_NOTE}
+                    </Text>
+                  )}
+                </Stack>
                 <Button
                   variant="filled"
                   leftSection={<IconCloudUpload size={16} />}
@@ -446,7 +548,7 @@ export function KeyManagementPage() {
                   loading={isRegistering}
                   disabled={!selectedAccount || !sdk}
                 >
-                  Register On-Chain
+                  Register on-chain
                 </Button>
               </Group>
             </Alert>
@@ -456,384 +558,127 @@ export function KeyManagementPage() {
           <Alert
             icon={<IconUserShield size={32} />}
             title={
-              keys.length === 0
+              allKeys.length === 0
                 ? 'No confidential accounts yet'
                 : 'No accounts match your search'
             }
             color="gray"
           >
             <Text size="sm" mb="md">
-              {keys.length === 0
+              {allKeys.length === 0
                 ? 'Generate your first confidential accounts to get started'
                 : 'Try adjusting your search query'}
             </Text>
-            {keys.length === 0 && (
+            {allKeys.length === 0 && (
               <Button
                 leftSection={<IconPlus size={18} />}
                 onClick={() => setGenerateDialogOpen(true)}
               >
-                Generate New Keys
+                Generate new keys
               </Button>
             )}
           </Alert>
         ) : viewMode === 'grid' ? (
           <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }} spacing="md">
-            {filteredKeys.map((key) => (
-              <Card
-                key={key.alias}
-                withBorder
-                padding="md"
-                shadow="sm"
-                style={{
-                  borderColor:
-                    selectedKey?.publicKey === key.publicKey
-                      ? 'var(--mantine-primary-color-filled)'
-                      : undefined,
-                  borderWidth:
-                    selectedKey?.publicKey === key.publicKey ? 2 : undefined,
-                  cursor:
-                    selectedKey?.publicKey === key.publicKey
-                      ? 'default'
-                      : 'pointer',
+            {items.map((item) => (
+              <KeyCard
+                key={item.key.publicKey}
+                item={item}
+                handlers={handlers}
+                verify={{
+                  available: !!polkadotApi,
+                  loading: verifyLoading,
+                  run: () => void handleVerifyState(item.key),
                 }}
-                onClick={() => {
-                  if (selectedKey?.publicKey !== key.publicKey) {
-                    handleSelectKey(key);
-                  }
-                }}
-              >
-                <Stack gap="sm">
-                  {/* Header */}
-                  <Group justify="space-between" align="flex-start">
-                    <div style={{ flex: 1 }}>
-                      <Group gap="xs" mb={4}>
-                        <Text fw={600} size="lg">
-                          {key.alias}
-                        </Text>
-                      </Group>
-                      <Group gap="xs">
-                        {selectedKey?.publicKey === key.publicKey && (
-                          <Badge color="green" size="sm" variant="light">
-                            Selected
-                          </Badge>
-                        )}
-                        {selectedKey?.publicKey === key.publicKey &&
-                          keepUnlocked && (
-                            <Badge color="orange" size="sm" variant="light">
-                              Unlocked
-                            </Badge>
-                          )}
-                        {key.registeredDid && (
-                          <Badge
-                            color="blue"
-                            size="sm"
-                            variant="light"
-                            leftSection={<IconShieldCheck size={12} />}
-                          >
-                            Registered
-                          </Badge>
-                        )}
-                      </Group>
-                    </div>
-                    <Group gap="xs">
-                      {selectedKey?.publicKey === key.publicKey &&
-                        keepUnlocked && (
-                          <Tooltip label="Lock Key">
-                            <ActionIcon
-                              variant="light"
-                              color="orange"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleLockKey();
-                              }}
-                            >
-                              <IconLock size={18} />
-                            </ActionIcon>
-                          </Tooltip>
-                        )}
-                      <Tooltip label="Export Backup">
-                        <ActionIcon
-                          variant="light"
-                          color="blue"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleExportKey(key);
-                          }}
-                        >
-                          <IconDownload size={18} />
-                        </ActionIcon>
-                      </Tooltip>
-                      <Tooltip label="Rename">
-                        <ActionIcon
-                          variant="light"
-                          color="gray"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleRenameKey(key);
-                          }}
-                        >
-                          <IconEdit size={18} />
-                        </ActionIcon>
-                      </Tooltip>
-                      {isKeyEncrypted({ publicKey: key.publicKey }) && (
-                        <Tooltip label="Change Password">
-                          <ActionIcon
-                            variant="light"
-                            color="gray"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleChangePassword(key);
-                            }}
-                          >
-                            <IconShieldCheck size={18} />
-                          </ActionIcon>
-                        </Tooltip>
-                      )}
-                      <Tooltip label="Delete">
-                        <ActionIcon
-                          variant="light"
-                          color="red"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteKey(key);
-                          }}
-                        >
-                          <IconTrash size={18} />
-                        </ActionIcon>
-                      </Tooltip>
-                    </Group>
-                  </Group>
-
-                  <Divider />
-
-                  {/* Key Details */}
-                  <Stack gap="xs">
-                    {key.registeredDid && (
-                      <div>
-                        <Text size="xs" c="dimmed" fw={500} mb={2}>
-                          Registered To
-                        </Text>
-                        <TruncatedKey value={key.registeredDid} />
-                      </div>
-                    )}
-
-                    <div>
-                      <Text size="xs" c="dimmed" fw={500} mb={2}>
-                        Account Key
-                      </Text>
-                      <TruncatedKey value={key.publicKey} />
-                    </div>
-
-                    {key.encryptionPublicKey && (
-                      <div>
-                        <Text size="xs" c="dimmed" fw={500} mb={2}>
-                          Encryption Key
-                        </Text>
-                        <TruncatedKey value={key.encryptionPublicKey} />
-                      </div>
-                    )}
-                  </Stack>
-
-                  <Divider />
-
-                  {/* Footer */}
-                  <Text size="xs" c="dimmed">
-                    Created{' '}
-                    {new Intl.DateTimeFormat(undefined, {
-                      dateStyle: 'medium',
-                      timeStyle: 'short',
-                    }).format(new Date(key.createdAt))}
-                  </Text>
-                </Stack>
-              </Card>
+              />
             ))}
           </SimpleGrid>
         ) : (
-          <Box style={{ overflowX: 'auto' }}>
-            <Table striped highlightOnHover withTableBorder withColumnBorders>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Alias</Table.Th>
-                  <Table.Th>Status</Table.Th>
-                  <Table.Th>Registered To</Table.Th>
-                  <Table.Th>Account Public Key</Table.Th>
-                  <Table.Th>Encryption Public Key</Table.Th>
-                  <Table.Th>Created</Table.Th>
-                  <Table.Th style={{ textAlign: 'right' }}>Actions</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {filteredKeys.map((key) => (
-                  <Table.Tr
-                    key={key.alias}
-                    bg={
-                      selectedKey?.publicKey === key.publicKey
-                        ? 'var(--mantine-primary-color-light)'
-                        : undefined
-                    }
-                    style={{
-                      cursor:
-                        selectedKey?.publicKey === key.publicKey
-                          ? 'default'
-                          : 'pointer',
-                    }}
-                    onClick={() => {
-                      if (selectedKey?.publicKey !== key.publicKey) {
-                        handleSelectKey(key);
-                      }
-                    }}
-                  >
-                    <Table.Td>
-                      <Text fw={600} size="sm">
-                        {key.alias}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Group gap="xs">
-                        {selectedKey?.publicKey === key.publicKey && (
-                          <Badge color="green" size="sm">
-                            Selected
-                          </Badge>
-                        )}
-                        {selectedKey?.publicKey === key.publicKey &&
-                          keepUnlocked && (
-                            <Badge color="orange" size="sm">
-                              Unlocked
-                            </Badge>
-                          )}
-                        {key.registeredDid && (
-                          <Badge color="blue" size="sm">
-                            Registered
-                          </Badge>
-                        )}
-                      </Group>
-                    </Table.Td>
-                    <Table.Td>
-                      {key.registeredDid ? (
-                        <TruncatedKey value={key.registeredDid} />
-                      ) : (
-                        <Text size="sm" c="dimmed">
-                          Not registered
-                        </Text>
-                      )}
-                    </Table.Td>
-                    <Table.Td>
-                      <TruncatedKey value={key.publicKey} />
-                    </Table.Td>
-                    <Table.Td>
-                      {key.encryptionPublicKey ? (
-                        <TruncatedKey value={key.encryptionPublicKey} />
-                      ) : (
-                        <Text size="sm" c="dimmed">
-                          N/A
-                        </Text>
-                      )}
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">
-                        {new Intl.DateTimeFormat(undefined, {
-                          dateStyle: 'medium',
-                          timeStyle: 'short',
-                        }).format(new Date(key.createdAt))}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Group gap="xs" justify="flex-end" wrap="nowrap">
-                        {selectedKey?.publicKey === key.publicKey &&
-                          keepUnlocked && (
-                            <Tooltip label="Lock Key">
-                              <ActionIcon
-                                variant="subtle"
-                                color="orange"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleLockKey();
-                                }}
-                              >
-                                <IconLock size={18} />
-                              </ActionIcon>
-                            </Tooltip>
-                          )}
-                        <Tooltip label="Export Backup">
-                          <ActionIcon
-                            variant="subtle"
-                            color="blue"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleExportKey(key);
-                            }}
-                          >
-                            <IconDownload size={18} />
-                          </ActionIcon>
-                        </Tooltip>
-                        <Tooltip label="Rename">
-                          <ActionIcon
-                            variant="subtle"
-                            color="gray"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRenameKey(key);
-                            }}
-                          >
-                            <IconEdit size={18} />
-                          </ActionIcon>
-                        </Tooltip>
-                        {isKeyEncrypted({ publicKey: key.publicKey }) && (
-                          <Tooltip label="Change Password">
-                            <ActionIcon
-                              variant="subtle"
-                              color="gray"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleChangePassword(key);
-                              }}
-                            >
-                              <IconShieldCheck size={18} />
-                            </ActionIcon>
-                          </Tooltip>
-                        )}
-                        <Tooltip label="Delete">
-                          <ActionIcon
-                            variant="subtle"
-                            color="red"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteKey(key);
-                            }}
-                          >
-                            <IconTrash size={18} />
-                          </ActionIcon>
-                        </Tooltip>
-                      </Group>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Box>
+          <KeyTable items={items} handlers={handlers} />
         )}
       </Stack>
 
       {/* Import Key Modal */}
       <ImportKeyModal
         opened={importDialogOpen}
-        onClose={() => {
-          setImportDialogOpen(false);
-          setSelectedImportFile(null);
-          importFileResetRef.current?.();
-        }}
-        initialFile={selectedImportFile}
-        onKeyImported={() => {
-          if (polkadotApi) {
-            checkAllRegistrations({ polkadotApi }).catch((error) => {
-              console.error(
-                'Failed to check registrations after import:',
-                error,
-              );
-            });
-          }
-        }}
+        onClose={() => setImportDialogOpen(false)}
+        onKeyImported={(key) => afterKeysAdded([key])}
       />
+
+      {/* Add an account of a key's recovery phrase */}
+      <AddAccountModal
+        source={addAccountSource}
+        onClose={() => setAddAccountSource(null)}
+        onAdded={afterKeysAdded}
+      />
+
+      {/* After an import or an added account: the account has registrations this device holds
+          no state for. Shown once the dialog that added it has closed, one key at a time. */}
+      <Modal
+        opened={
+          importPrompts.length > 0 &&
+          !importDialogOpen &&
+          addAccountSource === null &&
+          recovery === null
+        }
+        onClose={() => setImportPrompts((prev) => prev.slice(1))}
+        title="Recover balances?"
+        centered
+      >
+        {importPrompt && (
+          <Stack gap="md">
+            <Text size="sm" fw={600}>
+              {importPrompt.key.alias}
+            </Text>
+            <Text size="sm">
+              This account is registered for {importPrompt.assetIds.length}{' '}
+              {pluralWord(importPrompt.assetIds.length, 'asset')} on chain. This
+              device has no state for{' '}
+              {pluralWord(importPrompt.assetIds.length, 'it', 'them')}, so{' '}
+              {pluralWord(
+                importPrompt.assetIds.length,
+                'its balance',
+                'their balances',
+              )}{' '}
+              can't be shown or spent yet. Recover{' '}
+              {pluralWord(importPrompt.assetIds.length, 'it', 'them')} now?
+            </Text>
+            <Group justify="flex-end">
+              <Button
+                variant="default"
+                onClick={() => setImportPrompts((prev) => prev.slice(1))}
+              >
+                Later
+              </Button>
+              <Button
+                leftSection={<IconRestore size={16} />}
+                onClick={() => {
+                  const { key, assetIds } = importPrompt;
+                  setImportPrompts((prev) => prev.slice(1));
+                  try {
+                    selectKey({ publicKey: key.publicKey });
+                  } catch (error) {
+                    showError(getErrorMessage(error, 'Failed to select key'));
+                    return;
+                  }
+                  setRecovery({ mode: 'recover', assetIds });
+                }}
+              >
+                Recover now
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
+
+      {recovery && (
+        <RecoveryModal
+          opened
+          onClose={() => setRecovery(null)}
+          mode={recovery.mode}
+          assetIds={recovery.assetIds}
+        />
+      )}
 
       {/* Generate Key Modal */}
       <GenerateKeyModal

@@ -1,93 +1,161 @@
 import { ChangePasswordModal, PasswordModal } from '@/components';
-import { checkAccountRegistration } from '@/services/confidential';
 import {
-  changePassword,
-  decryptKey,
-  encryptKey,
-} from '@/services/confidential/encryption';
-import { confidentialKeyManager } from '@/services/confidential/keyManager';
+  DEMO_KEY_REFUSED,
+  assertNotDemoPhrase,
+  isDemoKey,
+} from '@/config/demoKeys';
+import { useDemoGate } from '@/hooks/useDemoGate';
+import { useUnlockedAccount } from '@/hooks/useUnlockedAccount';
+import { checkAccountRegistration } from '@/services/confidential/checkAccountRegistration';
+import type { DartApi } from '@/services/confidential/dartApi';
+import { dartWorker } from '@/services/confidential/dartWorkerClient';
+import {
+  changeKeyFilePassword,
+  readKeyFileInfo,
+  renameKeyFile,
+} from '@/services/confidential/keyManager';
+import { deleteAccountData } from '@/services/storage/accountData';
 import * as keyStorage from '@/services/storage/keyStorage';
-import { ConfidentialError } from '@/types/confidential';
-import type { EncryptedConfidentialKeyRecord } from '@/types/storage';
+import { SELECTED_KEY_STORAGE_KEY } from '@/services/storage/keys';
+import type { ConfidentialAccountPublicKeys } from '@/types/confidential';
+import type { ConfidentialKeyRecordV2 } from '@/types/storage';
 import { PasswordEntryCancelledError } from '@/utils/error';
 import type { ApiPromise } from '@polkadot/api';
-import type { AccountKeys } from '@polymesh/polymesh-dart-wasm';
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfidentialKeyContext } from './ConfidentialKeyContext';
+import type { KeepChoice, UnlockChoice } from './keyActions';
+import {
+  createKeyActions,
+  createUnlockPrompt,
+  openKeyFile,
+  unlockWithPassword,
+} from './keyActions';
+import {
+  mergeRegistration,
+  readConfidentialKeys,
+  savedSelection,
+  toConfidentialKey,
+  type RegistrationLookup,
+} from './keyList';
 import type { ConfidentialKey } from './types';
 
+/** How long keys stay unlocked with "keep unlocked". */
+const KEEP_UNLOCKED_MS = 10 * 60 * 1000;
+
+/** The stored v2 record of a key; throws for a missing or legacy key. */
+function getUsableRecord(publicKey: string): ConfidentialKeyRecordV2 {
+  const stored = keyStorage.getKey(publicKey);
+  if (!stored) {
+    throw new Error(`Key with public key "${publicKey}" not found`);
+  }
+  if (stored.version !== 2) {
+    throw new Error(
+      'This key was created before DART v1 and cannot be used. Create or import a new key.',
+    );
+  }
+  return stored;
+}
+
+/** Throws if a key with this public key or name is already stored. */
+function assertNewKey(publicKey: string, alias: string) {
+  if (keyStorage.keyExistsByPublicKey(publicKey)) {
+    throw new Error('This key already exists in your key store');
+  }
+  if (keyStorage.keyExists(alias)) {
+    throw new Error(`A key named "${alias}" already exists`);
+  }
+}
+
+/** Throws if a key with this name is already stored. */
+function assertNewName(alias: string) {
+  if (keyStorage.keyExists(alias)) {
+    throw new Error(`A key named "${alias}" already exists`);
+  }
+}
+
+/**
+ * Holds the key list, the selected key, and the unlock flow. The unlocked keys themselves live
+ * in the DART worker (`dartWorker`): this provider only knows which account is unlocked.
+ */
 export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
-  const [keys, setKeys] = useState<ConfidentialKey[]>([]);
-  const [isInitialized, setIsInitialized] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(false);
+  // Read synchronously, so the saved selection is restored against the stored keys on the
+  // first render (an empty first list made the restore forget the selection on every reload).
+  const [allKeys, setAllKeys] =
+    useState<ConfidentialKey[]>(readConfidentialKeys);
+  const keys = useMemo(() => allKeys.filter((k) => !k.legacy), [allKeys]);
+  const legacyKeys = useMemo(() => allKeys.filter((k) => k.legacy), [allKeys]);
+  // The library is ready once its module has loaded; the worker starts at its first use.
+  const isInitialized = true;
+  const [isBusy, setIsBusy] = useState(false);
 
   const [selectedKey, setSelectedKey] = useState<ConfidentialKey | null>(null);
-  const [keepUnlocked, setKeepUnlocked] = useState(false);
-  const [unlockTimeout, setUnlockTimeout] = useState<NodeJS.Timeout | null>(
-    null,
+  // Demo keys (public recovery phrases) only where the demo's gate is open: never on a public
+  // network. `null` while the gate is being read.
+  const demoGate = useDemoGate();
+  const demoKeysAllowed = demoGate?.ok === true;
+  const isKeyRefused = useCallback(
+    (publicKey: string) => isDemoKey(publicKey) && !demoKeysAllowed,
+    [demoKeysAllowed],
   );
+  const assertUsable = useCallback(
+    (publicKey: string) => {
+      if (isKeyRefused(publicKey)) throw new Error(DEMO_KEY_REFUSED);
+    },
+    [isKeyRefused],
+  );
+  const [keepUnlocked, setKeepUnlockedState] = useState(false);
+  // The account whose keys the worker holds (null after a lock or a worker crash).
+  const unlockedAccount = useUnlockedAccount();
 
-  // Use ref to track current keepUnlocked value for executeWithKey
-  // This ensures we always use the latest value, even if user checks the box during password entry
-  const keepUnlockedRef = useRef(keepUnlocked);
-  useEffect(() => {
-    keepUnlockedRef.current = keepUnlocked;
-  }, [keepUnlocked]);
+  // The keep-unlocked choice actions read (keyActions' `keepUnlocked()`). Set together with
+  // the state, not from an effect after a render: an action that starts before that render
+  // must find the choice already in force.
+  const keepUnlockedRef = useRef(false);
+  const setKeepUnlocked = useCallback((keep: boolean) => {
+    keepUnlockedRef.current = keep;
+    setKeepUnlockedState(keep);
+  }, []);
+
+  // The ref alone, as `openKeyFile` records the choice before the unlock notifies listeners
+  // (the state follows once the unlock succeeded).
+  const [keepChoice] = useState<KeepChoice>(() => ({
+    get: () => keepUnlockedRef.current,
+    set: (keep) => {
+      keepUnlockedRef.current = keep;
+    },
+  }));
+
+  // When to ask for the password, when to lock, and the keep-unlocked window (keyActions.ts).
+  const [actions] = useState(() =>
+    createKeyActions({
+      worker: dartWorker,
+      keepUnlockedMs: KEEP_UNLOCKED_MS,
+      keepUnlocked: () => keepUnlockedRef.current,
+      onWindowEnd: () => setKeepUnlocked(false),
+    }),
+  );
+  // The one pending password prompt: a new prompt cancels the one before.
+  const [prompt] = useState(createUnlockPrompt);
 
   // Password modal state
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [pendingKeyAlias, setPendingKeyAlias] = useState<string | null>(null);
-  const [encryptedKeyToUnlock, setEncryptedKeyToUnlock] = useState<
-    EncryptedConfidentialKeyRecord['private'] | null
-  >(null);
-  const [passwordResolver, setPasswordResolver] = useState<{
-    resolve: (result: { password: string; keepUnlocked: boolean }) => void;
-    reject: (reason?: unknown) => void;
+  // False while the prompt is for one operation only (`executeWithStoredKey`).
+  const [promptAllowsKeep, setPromptAllowsKeep] = useState(true);
+  const [keyToUnlock, setKeyToUnlock] = useState<{
+    keyFile: string;
+    publicKey: string;
   } | null>(null);
   const [changePasswordModalOpen, setChangePasswordModalOpen] = useState(false);
   const [changePasswordKeyPublicKey, setChangePasswordKeyPublicKey] = useState<
     string | null
   >(null);
 
-  // WASM initialization function
-  const initializeWasm = useCallback(async () => {
-    if (isInitialized) {
-      return;
-    }
-    try {
-      await confidentialKeyManager.initWasm();
-      setIsInitialized(true);
-    } catch (error) {
-      console.error('Failed to initialize Confidential WASM:', error);
-      throw error;
-    }
-  }, [isInitialized]);
-
-  // Auto-initialize WASM on mount
-  useEffect(() => {
-    initializeWasm();
-  }, [initializeWasm]);
-
   // Load keys from storage
   const loadKeys = useCallback(() => {
-    setKeys((prevKeys) => {
-      const storedKeys = keyStorage.listKeys();
-      const confidentialKeys: ConfidentialKey[] = storedKeys.map((stored) => {
-        // Preserve registration status from previous state if it exists
-        const existingKey = prevKeys.find(
-          (k) => k.publicKey === stored.public.account,
-        );
-        return {
-          alias: stored.name,
-          publicKey: stored.public.account,
-          encryptionPublicKey: stored.public.encryption,
-          createdAt: stored.metadata.created,
-          registeredDid: existingKey?.registeredDid,
-        };
-      });
-      return confidentialKeys;
-    });
+    // Preserve registration status from previous state if it exists
+    setAllKeys((prevKeys) => readConfidentialKeys(prevKeys));
   }, []);
 
   // Load keys on mount
@@ -95,22 +163,34 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
     loadKeys();
   }, [loadKeys]);
 
+  const clearUnlockTimer = useCallback(() => actions.clearWindow(), [actions]);
+
+  // Keys gone (lock, or the worker crashed): nothing is kept unlocked any more.
+  useEffect(() => {
+    if (unlockedAccount === null) {
+      setKeepUnlocked(false);
+      clearUnlockTimer();
+    }
+  }, [unlockedAccount, clearUnlockTimer, setKeepUnlocked]);
+
   const selectKey = useCallback(
     ({ publicKey }: { publicKey: string }) => {
-      const key = keys.find((k) => k.publicKey === publicKey);
+      assertUsable(publicKey);
+      // Fall back to storage for a key added in this render cycle (the keys
+      // state may not have caught up yet).
+      const stored = keyStorage.getKey(publicKey);
+      const key =
+        keys.find((k) => k.publicKey === publicKey) ??
+        (stored?.version === 2 ? toConfidentialKey(stored) : undefined);
       if (!key) {
+        // Also the case for a legacy key: it is never selectable.
         throw new Error(`Key not found: ${publicKey}`);
       }
 
-      // SECURITY: Clear any previously loaded keys from WASM
-      // This prevents using the wrong key if switching selection
-      confidentialKeyManager.clearKeys();
-
-      // Cancel any pending unlock timeout
-      if (unlockTimeout) {
-        clearTimeout(unlockTimeout);
-        setUnlockTimeout(null);
-      }
+      // SECURITY: lock the keys held before (the worker zeroes them and ends), so that the
+      // wrong key can't be used after a switch.
+      void dartWorker.lock();
+      clearUnlockTimer();
 
       // Reset keepUnlocked when changing keys
       setKeepUnlocked(false);
@@ -118,160 +198,215 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
       setSelectedKey(key);
 
       // Save selection to localStorage
-      localStorage.setItem('polymesh_selected_key_pubkey', key.publicKey);
+      localStorage.setItem(SELECTED_KEY_STORAGE_KEY, key.publicKey);
     },
-    [keys, unlockTimeout],
+    [keys, clearUnlockTimer, assertUsable, setKeepUnlocked],
   );
 
-  const generateKey = useCallback(
+  /** Stores a new key file as a v2 record. */
+  const saveNewKey = useCallback(
+    ({
+      alias,
+      keyFile,
+      publicKeys,
+      account,
+      created = Date.now(),
+    }: {
+      alias: string;
+      keyFile: string;
+      publicKeys: ConfidentialAccountPublicKeys;
+      account: number | null;
+      created?: number;
+    }): ConfidentialKey => {
+      const record: ConfidentialKeyRecordV2 = {
+        version: 2,
+        name: alias,
+        public: {
+          account: publicKeys.accountPublicKey,
+          encryption: publicKeys.encryptionPublicKey,
+        },
+        keyFile,
+        account,
+        metadata: { created },
+      };
+      keyStorage.saveKey(record);
+      loadKeys();
+      return toConfidentialKey(record);
+    },
+    [loadKeys],
+  );
+
+  const addKeyFromMnemonic = useCallback(
     async ({
       alias,
-      seed,
+      mnemonic,
+      passphrase,
+      account,
       password,
     }: {
       alias: string;
-      seed?: string;
+      mnemonic: string;
+      passphrase?: string;
+      account: number;
       password: string;
     }) => {
-      if (!isInitialized) {
-        throw new Error('Confidential WASM module not initialized');
-      }
-
-      // Check if alias already exists
-      if (keyStorage.keyExists(alias)) {
-        throw new Error(`Key with alias "${alias}" already exists`);
-      }
-
+      assertNewName(alias);
+      setIsBusy(true);
       try {
-        setIsGenerating(true);
-
-        // Generate Confidential keys - now returns both seed and public keys
-        const result = seed
-          ? await confidentialKeyManager.generateKeysFromSeed(seed)
-          : await confidentialKeyManager.generateKeys();
-
-        // Encrypt with password (required)
-        const encryptedData = await encryptKey({
-          seedHex: result.seed,
-          password,
-        });
-        const privateData: EncryptedConfidentialKeyRecord['private'] = {
-          ...encryptedData,
-          format: 'seed-hex',
-        };
-
-        // Create storage record with public keys cached
-        const keyRecord: EncryptedConfidentialKeyRecord = {
-          version: 1,
-          name: alias,
-          public: {
-            account: result.publicKeys.accountPublicKey.hex,
-            encryption: result.publicKeys.encryptionPublicKey.hex,
-          },
-          private: privateData,
-          metadata: {
-            created: Date.now(),
-          },
-        };
-
-        // Save to storage
-        keyStorage.saveKey(keyRecord);
-
-        // Refresh keys list
-        loadKeys();
-      } catch (error) {
-        if (error instanceof ConfidentialError) {
-          throw error;
+        // Another account of a guided-demo phrase is refused before anything is encrypted.
+        // Account 0 is checked by the key itself: it is a demo key or the phrase is not a
+        // demo phrase.
+        if (account !== 0) {
+          const [derived, indexZero] = await dartWorker.publicKeysFromMnemonic({
+            mnemonic,
+            passphrase,
+            accounts: [account, 0],
+          });
+          assertNotDemoPhrase(
+            derived.accountPublicKey,
+            indexZero.accountPublicKey,
+          );
         }
-        console.error('Error generating key:', error);
-        throw new Error(
-          `Failed to generate Confidential key: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        // Derived and encrypted in the worker; the mnemonic itself is never stored.
+        const { keyFile, publicKeys } = await dartWorker.keyFileFromMnemonic({
+          mnemonic,
+          passphrase,
+          account,
+          password,
+          name: alias,
+        });
+        assertNewKey(publicKeys.accountPublicKey, alias);
+        return saveNewKey({ alias, keyFile, publicKeys, account });
       } finally {
-        setIsGenerating(false);
+        setIsBusy(false);
       }
     },
-    [isInitialized, loadKeys],
+    [saveNewKey],
   );
 
-  const requestPassword = useCallback(
-    (
-      alias: string,
-      encryptedKey: EncryptedConfidentialKeyRecord['private'],
-    ): Promise<{ password: string; keepUnlocked: boolean }> => {
-      return new Promise((resolve, reject) => {
-        setPendingKeyAlias(alias);
-        setEncryptedKeyToUnlock(encryptedKey);
-        setPasswordResolver({ resolve, reject });
-        setPasswordModalOpen(true);
+  const addKeyFromSecretKey = useCallback(
+    async ({
+      alias,
+      secretKeyHex,
+      password,
+    }: {
+      alias: string;
+      secretKeyHex: string;
+      password: string;
+    }) => {
+      assertNewName(alias);
+      setIsBusy(true);
+      try {
+        const { keyFile, publicKeys } = await dartWorker.keyFileFromSecretKey({
+          secretKeyHex,
+          password,
+          name: alias,
+        });
+        assertNewKey(publicKeys.accountPublicKey, alias);
+        return saveNewKey({ alias, keyFile, publicKeys, account: null });
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [saveNewKey],
+  );
+
+  const addKeyFile = useCallback(
+    async ({
+      alias,
+      keyFile,
+      password,
+    }: {
+      alias: string;
+      keyFile: string;
+      password: string;
+    }) => {
+      const info = readKeyFileInfo(keyFile);
+      assertNewKey(info.publicKeys.accountPublicKey, alias);
+
+      setIsBusy(true);
+      try {
+        // Checks the password, and that the clear-text public keys match the
+        // encrypted keys (KeyMismatch otherwise).
+        await dartWorker.checkKeyFile({ keyFile, password });
+      } finally {
+        setIsBusy(false);
+      }
+
+      return saveNewKey({
+        alias,
+        keyFile: alias === info.name ? keyFile : renameKeyFile(keyFile, alias),
+        publicKeys: info.publicKeys,
+        account: info.account,
+        created: info.created || Date.now(),
       });
     },
-    [],
+    [saveNewKey],
+  );
+
+  /** Asks for the password; resolves once the worker holds the key's keys. */
+  const requestUnlock = useCallback(
+    (
+      alias: string,
+      keyFile: string,
+      publicKey: string,
+      allowKeep = true,
+    ): Promise<UnlockChoice> => {
+      setPromptAllowsKeep(allowKeep);
+      setPendingKeyAlias(alias);
+      setKeyToUnlock({ keyFile, publicKey });
+      setPasswordModalOpen(true);
+      return prompt.request();
+    },
+    [prompt],
   );
 
   const handlePasswordSubmit = useCallback(
     async (password: string, shouldKeepUnlocked: boolean) => {
-      if (!encryptedKeyToUnlock || !passwordResolver) return;
+      if (!keyToUnlock || !prompt.isPending()) return;
 
-      // Verify password by attempting to decrypt
-      // We don't need the result, just to know it works
-      await decryptKey({ encryptedKey: encryptedKeyToUnlock, password });
+      // Only the selected key is kept unlocked.
+      const keep = promptAllowsKeep && shouldKeepUnlocked;
+      // Opening the key file in the worker checks the password (InvalidPassword otherwise,
+      // shown by the modal). scrypt runs there: the page stays responsive. The keep choice is
+      // recorded before the worker unlocks, so an action the unlock starts finds it.
+      await openKeyFile({
+        worker: dartWorker,
+        keyFile: keyToUnlock.keyFile,
+        publicKey: keyToUnlock.publicKey,
+        password,
+        keep,
+        keepChoice,
+      });
 
-      // If successful, update keepUnlocked state if requested
-      if (shouldKeepUnlocked) {
+      if (keep) {
         setKeepUnlocked(true);
       }
 
       setPasswordModalOpen(false);
       setPendingKeyAlias(null);
-      setEncryptedKeyToUnlock(null);
-
-      // Give React time to render the closed modal before unblocking the caller
-      // This prevents the UI from freezing while the modal is still open if the caller
-      // immediately starts a heavy WASM operation (like proof generation)
-      setTimeout(() => {
-        passwordResolver.resolve({
-          password,
-          keepUnlocked: shouldKeepUnlocked,
-        });
-        setPasswordResolver(null);
-      }, 100);
+      setKeyToUnlock(null);
+      prompt.resolve({ keepUnlocked: keep });
     },
-    [passwordResolver, encryptedKeyToUnlock],
+    [prompt, keyToUnlock, promptAllowsKeep, keepChoice, setKeepUnlocked],
   );
 
   const handlePasswordCancel = useCallback(() => {
-    if (passwordResolver) {
-      passwordResolver.reject(new PasswordEntryCancelledError());
+    if (prompt.isPending()) {
+      prompt.cancel(new PasswordEntryCancelledError());
       setPasswordModalOpen(false);
       setPendingKeyAlias(null);
-      setEncryptedKeyToUnlock(null);
-      setPasswordResolver(null);
+      setKeyToUnlock(null);
     }
-  }, [passwordResolver]);
+  }, [prompt]);
 
   const lockKey = useCallback(async () => {
-    if (!isInitialized) {
-      throw new Error('Confidential WASM module not initialized');
-    }
-
-    try {
-      // Clear key from WASM memory
-      confidentialKeyManager.clearKeys();
-
-      // Clear keep unlocked state
-      setKeepUnlocked(false);
-      if (unlockTimeout) {
-        clearTimeout(unlockTimeout);
-        setUnlockTimeout(null);
-      }
-    } catch (error) {
-      if (error instanceof ConfidentialError) {
-        throw error;
-      }
-      throw new Error('Failed to lock Confidential key');
-    }
-  }, [isInitialized, unlockTimeout]);
+    // Clear keep unlocked state
+    setKeepUnlocked(false);
+    clearUnlockTimer();
+    // The worker zeroes the keys and ends.
+    await dartWorker.lock();
+  }, [clearUnlockTimer, setKeepUnlocked]);
 
   const deleteKey = useCallback(
     async ({ publicKey }: { publicKey: string }) => {
@@ -286,11 +421,9 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
         setSelectedKey(null);
 
         // Only clear localStorage if it matches the deleted key
-        const savedPublicKey = localStorage.getItem(
-          'polymesh_selected_key_pubkey',
-        );
+        const savedPublicKey = localStorage.getItem(SELECTED_KEY_STORAGE_KEY);
         if (savedPublicKey === publicKey) {
-          localStorage.removeItem('polymesh_selected_key_pubkey');
+          localStorage.removeItem(SELECTED_KEY_STORAGE_KEY);
         }
       }
 
@@ -300,6 +433,9 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
       if (!success) {
         throw new Error(`Failed to delete key: ${publicKey}`);
       }
+      // The key's asset states, transfer scan results, saved registration leaves, amount limit and
+      // console scan go with it.
+      deleteAccountData(publicKey);
 
       // Refresh keys list
       loadKeys();
@@ -339,15 +475,7 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
 
   const changeKeyPassword = useCallback(
     async ({ publicKey }: { publicKey: string }) => {
-      const storedKey = keyStorage.getKey(publicKey);
-      if (!storedKey) {
-        throw new Error(`Key with public key "${publicKey}" not found`);
-      }
-
-      // Only support changing password for encrypted keys
-      if (storedKey.private.encryption !== 'scrypt-xsalsa20-poly1305') {
-        throw new Error('Key is not encrypted');
-      }
+      getUsableRecord(publicKey);
 
       // Open the change password modal with the public key
       setChangePasswordKeyPublicKey(publicKey);
@@ -360,29 +488,17 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
     async (oldPassword: string, newPassword: string) => {
       if (!changePasswordKeyPublicKey) return;
 
-      // Get the stored key by public key
-      const storedKey = keyStorage.getKey(changePasswordKeyPublicKey);
-      if (!storedKey) {
-        throw new Error(
-          `Key with public key "${changePasswordKeyPublicKey}" not found`,
-        );
-      }
+      const storedKey = getUsableRecord(changePasswordKeyPublicKey);
 
-      // Verify old password by trying to decrypt
-      await decryptKey({
-        encryptedKey:
-          storedKey.private as EncryptedConfidentialKeyRecord['private'],
-        password: oldPassword,
-      });
-
-      // Change password
-      const updatedRecord = await changePassword({
-        record: storedKey as EncryptedConfidentialKeyRecord,
+      // Opened with the old password (InvalidPassword otherwise) and re-encrypted with the new
+      // one in the worker: two scrypt runs off the main thread.
+      const keyFile = await changeKeyFilePassword(
+        storedKey.keyFile,
         oldPassword,
         newPassword,
-      });
-
-      keyStorage.updateKey(updatedRecord);
+        dartWorker,
+      );
+      keyStorage.updateKey({ ...storedKey, keyFile });
 
       // Close modal on success
       setChangePasswordModalOpen(false);
@@ -396,106 +512,117 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
     setChangePasswordKeyPublicKey(null);
   }, []);
 
-  const isKeyEncrypted = useCallback(
-    ({ publicKey }: { publicKey: string }): boolean => {
-      const key = keyStorage.getKey(publicKey);
-      return key?.private.encryption === 'scrypt-xsalsa20-poly1305';
+  const verifyKeyPassword = useCallback(
+    async ({
+      publicKey,
+      password,
+    }: {
+      publicKey: string;
+      password: string;
+    }) => {
+      const storedKey = getUsableRecord(publicKey);
+      setIsBusy(true);
+      try {
+        await dartWorker.checkKeyFile({ keyFile: storedKey.keyFile, password });
+      } finally {
+        setIsBusy(false);
+      }
     },
     [],
-  );
-
-  const scheduleKeyClear = useCallback(
-    (timeoutMs: number) => {
-      // Clear any existing timeout
-      if (unlockTimeout) {
-        clearTimeout(unlockTimeout);
-      }
-
-      // Schedule new clear
-      const timeout = setTimeout(() => {
-        confidentialKeyManager.clearKeys();
-        setKeepUnlocked(false);
-        setUnlockTimeout(null);
-      }, timeoutMs);
-
-      setUnlockTimeout(timeout);
-    },
-    [unlockTimeout],
   );
 
   const executeWithKey = useCallback(
     async <T,>({
       operation,
     }: {
-      operation: (accountKeys: AccountKeys) => Promise<T>;
+      operation: (dart: DartApi) => Promise<T>;
     }): Promise<T> => {
       if (!selectedKey) {
         throw new Error('No key selected');
       }
-
-      // Track if we should keep unlocked based on THIS operation's user choice
-      // or existing state if keys were already loaded
-      let shouldKeepUnlocked = keepUnlockedRef.current;
-
-      try {
-        // Check if keys are already loaded (for keepUnlocked feature)
-        let accountKeys: AccountKeys | null = null;
-        try {
-          accountKeys = confidentialKeyManager.getCurrentKeys();
-        } catch {
-          // Keys not loaded, need to load them
-        }
-
-        // If keys aren't loaded, load them now
-        if (!accountKeys) {
-          // Get key from storage
-          const storedKey = keyStorage.getKey(selectedKey.publicKey);
-          if (!storedKey) {
-            throw new Error(`Key not found: ${selectedKey.publicKey}`);
-          }
-
-          let seed = storedKey.private.data;
-
-          // Decrypt if encrypted
-          if (storedKey.private.encryption === 'scrypt-xsalsa20-poly1305') {
-            const { password, keepUnlocked: userWantsToKeepUnlocked } =
-              await requestPassword(storedKey.name, storedKey.private);
-
-            // Update our local flag based on user's choice in this specific interaction
-            shouldKeepUnlocked = userWantsToKeepUnlocked;
-
-            // Note: setKeepUnlocked(true) is called in handlePasswordSubmit if userWantsToKeepUnlocked is true
-            // but we need this local variable for the finally block below because state updates are async
-
-            seed = await decryptKey({
-              encryptedKey:
-                storedKey.private as EncryptedConfidentialKeyRecord['private'],
-              password,
-            });
-          }
-
-          // Load into WASM (recreates AccountKeys from seed)
-          await confidentialKeyManager.loadKeys(seed);
-          accountKeys = confidentialKeyManager.getCurrentKeys();
-        }
-
-        // Execute operation (keeps keys loaded for entire async operation)
-        const result = await operation(accountKeys);
-
-        return result;
-      } finally {
-        // CRITICAL: Always clear keys, even on error
-        // Use the local variable which captures either:
-        // 1. The existing state (if keys were already loaded)
-        // 2. The user's choice from the password modal (if we just unlocked)
-        if (shouldKeepUnlocked) {
-          scheduleKeyClear(10 * 60 * 1000); // 10 minutes
-        } else {
-          confidentialKeyManager.clearKeys();
-        }
-      }
+      assertUsable(selectedKey.publicKey);
+      return actions.run({
+        account: selectedKey.publicKey,
+        unlock: () => {
+          const storedKey = getUsableRecord(selectedKey.publicKey);
+          return requestUnlock(
+            storedKey.name,
+            storedKey.keyFile,
+            storedKey.public.account,
+          );
+        },
+        operation,
+      });
     },
-    [selectedKey, requestPassword, scheduleKeyClear],
+    [selectedKey, requestUnlock, actions, assertUsable],
+  );
+
+  const executeWithStoredKey = useCallback(
+    async <T,>({
+      publicKey,
+      operation,
+      password,
+    }: {
+      publicKey: string;
+      operation: (dart: DartApi) => Promise<T>;
+      password?: string;
+    }): Promise<T> => {
+      const record = getUsableRecord(publicKey);
+      assertUsable(record.public.account);
+      return actions.run({
+        account: record.public.account,
+        // One operation only, for every key (the selected one too): the key is locked again
+        // when the operation ends. A key already unlocked here is used without a prompt.
+        // `run` ends the keep-unlocked window of the keys held before once this key is
+        // unlocked, not before: a cancelled prompt leaves them under their window.
+        unlock:
+          password === undefined
+            ? () =>
+                requestUnlock(
+                  record.name,
+                  record.keyFile,
+                  record.public.account,
+                  false,
+                )
+            : unlockWithPassword({
+                worker: dartWorker,
+                prompt,
+                keyFile: record.keyFile,
+                publicKey: record.public.account,
+                password,
+              }),
+        operation,
+      });
+    },
+    [requestUnlock, actions, prompt, assertUsable],
+  );
+
+  const selectAndUnlock = useCallback(
+    async ({
+      publicKey,
+      password,
+    }: {
+      publicKey: string;
+      password: string;
+    }) => {
+      const record = getUsableRecord(publicKey);
+      // Locks the keys held before and ends their window.
+      selectKey({ publicKey });
+      await dartWorker.lock();
+      await actions.unlockAndKeep(
+        unlockWithPassword({
+          worker: dartWorker,
+          prompt,
+          keyFile: record.keyFile,
+          publicKey: record.public.account,
+          password,
+          keepUnlocked: true,
+          keepChoice,
+        }),
+      );
+      setKeepUnlocked(true);
+    },
+    [actions, prompt, selectKey, keepChoice, setKeepUnlocked],
   );
 
   const refreshKeys = useCallback(() => {
@@ -510,18 +637,12 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
       publicKey: string;
       registeredDid: string | null;
     }) => {
-      // Update selected key if it matches
+      const lookups = [{ publicKey, registeredDid }];
       setSelectedKey((prev) =>
-        prev && prev.publicKey === publicKey
-          ? { ...prev, registeredDid }
-          : prev,
+        prev ? mergeRegistration(prev, lookups) : prev,
       );
-
-      // Update in keys list
-      setKeys((prevKeys) =>
-        prevKeys.map((key) =>
-          key.publicKey === publicKey ? { ...key, registeredDid } : key,
-        ),
+      setAllKeys((prevKeys) =>
+        prevKeys.map((key) => mergeRegistration(key, lookups)),
       );
     },
     [],
@@ -533,50 +654,46 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
 
       try {
         // Get current keys to avoid dependency on keys state
-        const currentKeys = keyStorage.listKeys().map((stored) => ({
-          alias: stored.name,
-          publicKey: stored.public.account,
-        }));
+        // Legacy keys can't be registered on DART v1: skip them.
+        const currentKeys = keyStorage
+          .listKeys()
+          .filter((stored) => stored.version === 2)
+          .map((stored) => ({
+            alias: stored.name,
+            publicKey: stored.public.account,
+          }));
 
-        // Check registration for all keys in parallel
-        const registrationChecks = currentKeys.map(async (key) => {
-          try {
-            const registeredDid = await checkAccountRegistration({
-              accountPublicKey: key.publicKey,
-              polkadotApi,
-            });
-            return { alias: key.alias, registeredDid };
-          } catch (error) {
-            console.error(
-              `Failed to check registration for ${key.alias}:`,
-              error,
-            );
-            return { alias: key.alias, registeredDid: null };
-          }
-        });
-
-        const results = await Promise.all(registrationChecks);
-
-        // Update all registration statuses
-        setKeys((prevKeys) =>
-          prevKeys.map((key) => {
-            const result = results.find((r) => r.alias === key.alias);
-            return result
-              ? { ...key, registeredDid: result.registeredDid }
-              : key;
+        // Check registration for all keys in parallel. A failed lookup is reported as failed,
+        // not as "not registered".
+        const lookups = await Promise.all(
+          currentKeys.map(async (key): Promise<RegistrationLookup> => {
+            try {
+              const registeredDid = await checkAccountRegistration({
+                accountPublicKey: key.publicKey,
+                polkadotApi,
+              });
+              return { publicKey: key.publicKey, registeredDid };
+            } catch (error) {
+              console.error(
+                `[Confidential Key Provider] Failed to check registration for ${key.alias}:`,
+                error,
+              );
+              return { publicKey: key.publicKey, failed: true };
+            }
           }),
         );
 
-        // Also update selected key if present
-        setSelectedKey((prev) => {
-          if (!prev) return prev;
-          const result = results.find((r) => r.alias === prev.alias);
-          return result
-            ? { ...prev, registeredDid: result.registeredDid }
-            : prev;
-        });
+        setAllKeys((prevKeys) =>
+          prevKeys.map((key) => mergeRegistration(key, lookups)),
+        );
+        setSelectedKey((prev) =>
+          prev ? mergeRegistration(prev, lookups) : prev,
+        );
       } catch (error) {
-        console.error('Failed to check registrations:', error);
+        console.error(
+          '[Confidential Key Provider] Failed to check registrations:',
+          error,
+        );
       }
     },
     [],
@@ -585,130 +702,69 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
   // Auto-restore selected key on page load
   useEffect(() => {
     const restoreSelectedKey = () => {
-      if (!isInitialized) return;
       if (selectedKey) return; // Already selected
 
-      const savedPublicKey = localStorage.getItem(
-        'polymesh_selected_key_pubkey',
+      // Never a legacy key; a saved key that no longer exists is forgotten.
+      const { key, stale } = savedSelection(
+        localStorage.getItem(SELECTED_KEY_STORAGE_KEY),
+        keys,
       );
-      if (!savedPublicKey) return;
-
-      // Find the key
-      const key = keys.find((k) => k.publicKey === savedPublicKey);
-
-      if (!key) {
-        // Key no longer exists, clean up
-        localStorage.removeItem('polymesh_selected_key_pubkey');
+      if (stale) {
+        localStorage.removeItem(SELECTED_KEY_STORAGE_KEY);
         return;
       }
 
+      // A demo key is restored only where the demo's gate is open.
+      if (key && isDemoKey(key.publicKey) && !demoKeysAllowed) return;
+
       // Restore selection (no unlock)
-      setSelectedKey(key);
+      if (key) setSelectedKey(key);
     };
 
     restoreSelectedKey();
-  }, [isInitialized, selectedKey, keys]);
+  }, [selectedKey, keys, demoKeysAllowed]);
 
-  // Auto-lock key on page unload/refresh
+  // The gate closed (another network) with a demo key selected: deselect it, and lock.
   useEffect(() => {
-    const handleBeforeUnload = () => {
-      if (selectedKey) {
-        try {
-          confidentialKeyManager.clearKeys();
-        } catch (error) {
-          console.error('Failed to clear keys on unload:', error);
-        }
-      }
-    };
+    if (selectedKey && isKeyRefused(selectedKey.publicKey) && demoGate) {
+      void dartWorker.lock();
+      clearUnlockTimer();
+      setSelectedKey(null);
+    }
+  }, [selectedKey, isKeyRefused, demoGate, clearUnlockTimer]);
 
-    window.addEventListener('beforeunload', handleBeforeUnload);
-
+  // End the worker (and the keys it holds) when the page goes away. Not on `beforeunload`:
+  // a leave-page prompt can cancel that, and the page would stay with its worker gone.
+  useEffect(() => {
+    const endWorker = () => dartWorker.terminate();
+    window.addEventListener('pagehide', endWorker);
     return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', endWorker);
     };
-  }, [selectedKey]);
+  }, []);
 
   const exportKey = useCallback(
-    ({ publicKey }: { publicKey: string }): string => {
-      const storedKey = keyStorage.getKey(publicKey);
-      if (!storedKey) {
-        throw new Error(`Key with public key "${publicKey}" not found`);
-      }
-      return JSON.stringify(storedKey, null, 2);
-    },
+    ({ publicKey }: { publicKey: string }): string =>
+      getUsableRecord(publicKey).keyFile,
     [],
-  );
-
-  const importKey = useCallback(
-    async ({ jsonData, password }: { jsonData: string; password: string }) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      let keyRecord: any;
-      try {
-        keyRecord = JSON.parse(jsonData);
-      } catch {
-        throw new Error('Invalid JSON format');
-      }
-
-      // Basic validation
-      if (
-        !keyRecord.version ||
-        !keyRecord.name ||
-        !keyRecord.public?.account ||
-        !keyRecord.private
-      ) {
-        throw new Error('Invalid key file format');
-      }
-
-      // Check for duplicate
-      if (keyStorage.keyExistsByPublicKey(keyRecord.public.account)) {
-        throw new Error(
-          `Key with public key "${keyRecord.public.account}" already exists`,
-        );
-      }
-
-      // Verify password / Decrypt
-      if (keyRecord.private.encryption !== 'scrypt-xsalsa20-poly1305') {
-        throw new Error(
-          `Unsupported encryption type: ${keyRecord.private.encryption}`,
-        );
-      }
-
-      try {
-        await decryptKey({
-          encryptedKey: keyRecord.private,
-          password,
-        });
-      } catch {
-        throw new Error('Incorrect password');
-      }
-
-      // Check if name exists and append suffix if needed
-      let name = keyRecord.name;
-      let counter = 1;
-      while (keyStorage.keyExists(name)) {
-        name = `${keyRecord.name} (${counter})`;
-        counter++;
-      }
-      keyRecord.name = name;
-
-      // Save
-      keyStorage.saveKey(keyRecord);
-      loadKeys();
-    },
-    [loadKeys],
   );
 
   const value = {
     keys,
+    legacyKeys,
     isInitialized,
-    isGenerating,
+    isBusy,
     selectedKey,
     keepUnlocked,
     setKeepUnlocked,
-    initializeWasm,
-    generateKey,
+    addKeyFromMnemonic,
+    addKeyFromSecretKey,
+    addKeyFile,
     selectKey,
+    isKeyRefused,
     executeWithKey,
+    executeWithStoredKey,
+    selectAndUnlock,
     lockKey,
     deleteKey,
     renameKey,
@@ -716,13 +772,8 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
     updateRegistrationStatus,
     checkAllRegistrations,
     changeKeyPassword,
-    isKeyEncrypted,
-    passwordModalOpen,
-    pendingKeyAlias,
-    handlePasswordSubmit,
-    handlePasswordCancel,
+    verifyKeyPassword,
     exportKey,
-    importKey,
   };
 
   return (
@@ -733,6 +784,7 @@ export function ConfidentialKeyProvider({ children }: { children: ReactNode }) {
         keyAlias={pendingKeyAlias}
         onSubmit={handlePasswordSubmit}
         onCancel={handlePasswordCancel}
+        allowKeepUnlocked={promptAllowsKeep}
       />
       <ChangePasswordModal
         opened={changePasswordModalOpen}

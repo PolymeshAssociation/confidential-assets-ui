@@ -1,5 +1,7 @@
 import { MIN_PASSWORD_LENGTH } from '@/config/passwordConfig';
 import { useNotification } from '@/hooks/useNotification';
+import { usePasswordBreachCheck } from '@/hooks/usePasswordBreachCheck';
+import { keyFileErrorMessage } from '@/services/confidential/keyManager';
 import { validatePasswordSync } from '@/utils/passwordValidation';
 import { Button, Modal, PasswordInput, Stack, Text } from '@mantine/core';
 import { useForm } from '@mantine/form';
@@ -40,8 +42,7 @@ export function ChangePasswordModal({
           return 'New password must be different from current password';
         }
 
-        // Note: breach warnings are shown in PasswordStrengthInput component
-        // We don't block the user here, just inform them
+        // The breach check runs on submit (`breach.confirm`).
         return null;
       },
       confirmPassword: (value, values) => {
@@ -53,6 +54,7 @@ export function ChangePasswordModal({
   });
 
   const { reset } = form;
+  const breach = usePasswordBreachCheck(form.values.newPassword);
 
   // Computed validation state
   const isFormValid =
@@ -63,23 +65,24 @@ export function ChangePasswordModal({
     form.values.newPassword === form.values.confirmPassword &&
     !form.errors.newPassword;
 
-  // Reset form when modal opens/closes
+  // Clear the passwords when the modal opens and when it closes: this component stays
+  // mounted, so they would otherwise stay in memory after the modal closes.
   useEffect(() => {
-    if (opened) {
-      reset();
-    }
+    reset();
   }, [opened, reset]);
 
   const handleSubmit = form.onSubmit(async (values) => {
     setIsSubmitting(true);
 
     try {
+      // A found password stops this submit once to show it; a check that could not run does not.
+      if (!(await breach.confirm())) return;
       await onSubmit(values.oldPassword, values.newPassword);
       // Success - show notification and modal will be closed by parent
       showSuccess(`Password changed for key "${keyAlias}"`);
-    } catch {
+    } catch (e) {
       // Show error under current password field
-      form.setFieldError('oldPassword', 'Incorrect password');
+      form.setFieldError('oldPassword', keyFileErrorMessage(e));
     } finally {
       setIsSubmitting(false);
     }
@@ -89,7 +92,7 @@ export function ChangePasswordModal({
     <Modal
       opened={opened}
       onClose={onCancel}
-      title="Change Password"
+      title="Change password"
       centered
       closeOnClickOutside={false}
       closeOnEscape={!isSubmitting}
@@ -106,7 +109,7 @@ export function ChangePasswordModal({
           </Text>
 
           <PasswordInput
-            label="Current Password"
+            label="Current password"
             placeholder="Enter current password"
             required
             autoFocus
@@ -117,19 +120,26 @@ export function ChangePasswordModal({
           <PasswordStrengthInput
             value={form.values.newPassword}
             onChange={(value) => form.setFieldValue('newPassword', value)}
-            label="New Password"
+            breachCheck={breach}
+            label="New password"
             placeholder="Enter new password"
             required
             error={form.errors.newPassword as string}
           />
 
           <PasswordInput
-            label="Confirm New Password"
+            label="Confirm new password"
             placeholder="Confirm new password"
             required
             disabled={isSubmitting}
             {...form.getInputProps('confirmPassword')}
           />
+
+          {isSubmitting && (
+            <Text size="xs" c="dimmed">
+              Re-encrypting your key. This takes a few seconds.
+            </Text>
+          )}
 
           <Stack gap="xs" mt="md">
             <Button
@@ -138,7 +148,7 @@ export function ChangePasswordModal({
               loading={isSubmitting}
               disabled={!isFormValid}
             >
-              Change Password
+              Change password
             </Button>
             <Button
               variant="subtle"

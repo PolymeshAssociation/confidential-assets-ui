@@ -1,3 +1,4 @@
+import { keyFileErrorMessage } from '@/services/confidential/keyManager';
 import {
   Button,
   Checkbox,
@@ -14,6 +15,11 @@ interface PasswordModalProps {
   keyAlias: string | null;
   onSubmit: (password: string, keepUnlocked: boolean) => Promise<void>;
   onCancel: () => void;
+  /**
+   * Offer "keep unlocked" (default true). False for a key unlocked for one operation (every key
+   * of an instant settlement): it is locked again when the operation ends.
+   */
+  allowKeepUnlocked?: boolean;
 }
 
 export function PasswordModal({
@@ -21,6 +27,7 @@ export function PasswordModal({
   keyAlias,
   onSubmit,
   onCancel,
+  allowKeepUnlocked = true,
 }: PasswordModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [localKeepUnlocked, setLocalKeepUnlocked] = useState(false);
@@ -36,12 +43,11 @@ export function PasswordModal({
 
   const { reset } = form;
 
-  // Reset form when modal opens/closes
+  // Clear the password when the modal opens and when it closes: this component stays
+  // mounted, so it would otherwise stay in memory after the modal closes.
   useEffect(() => {
-    if (opened) {
-      reset();
-      setLocalKeepUnlocked(false);
-    }
+    reset();
+    if (opened) setLocalKeepUnlocked(false);
   }, [opened, reset]);
 
   const handleSubmit = form.onSubmit(async (values) => {
@@ -49,11 +55,12 @@ export function PasswordModal({
 
     try {
       // Pass both password and keepUnlocked preference
-      await onSubmit(values.password, localKeepUnlocked);
+      await onSubmit(values.password, allowKeepUnlocked && localKeepUnlocked);
       // Success - modal will be closed by parent
-    } catch {
-      // Show error under password field
-      form.setFieldError('password', 'Incorrect password');
+    } catch (e) {
+      // "Wrong password" for InvalidPassword; "corrupt or unsupported" for a
+      // key file the library can't read.
+      form.setFieldError('password', keyFileErrorMessage(e));
     } finally {
       setIsSubmitting(false);
     }
@@ -63,7 +70,7 @@ export function PasswordModal({
     <Modal
       opened={opened}
       onClose={onCancel}
-      title="Unlock Confidential Account"
+      title="Unlock confidential account"
       centered
       closeOnClickOutside={false}
       closeOnEscape={!isSubmitting}
@@ -88,13 +95,32 @@ export function PasswordModal({
             {...form.getInputProps('password')}
           />
 
-          <Checkbox
-            label="Keep unlocked for 10 minutes"
-            description="Account will remain unlocked in memory for multiple transactions. Subsequent transactions will extend the unlock period."
-            checked={localKeepUnlocked}
-            onChange={(e) => setLocalKeepUnlocked(e.currentTarget.checked)}
-            disabled={isSubmitting}
-          />
+          {allowKeepUnlocked ? (
+            <Checkbox
+              label="Keep unlocked for 10 minutes"
+              description="Account will remain unlocked in memory for multiple transactions. Subsequent transactions will extend the unlock period."
+              checked={localKeepUnlocked}
+              onChange={(e) => setLocalKeepUnlocked(e.currentTarget.checked)}
+              disabled={isSubmitting}
+            />
+          ) : (
+            <Text size="xs" c="dimmed">
+              This key is unlocked for this operation only, and locked again
+              when its proofs are built.
+            </Text>
+          )}
+
+          <Text size="xs" c="dimmed">
+            Your keys are opened in a background worker and never leave it:
+            proofs are built there, off the main thread, so the page stays
+            responsive.
+          </Text>
+
+          {isSubmitting && (
+            <Text size="xs" c="dimmed">
+              Unlocking. This takes a few seconds.
+            </Text>
+          )}
 
           <Stack gap="xs" mt="md">
             <Button type="submit" fullWidth loading={isSubmitting}>

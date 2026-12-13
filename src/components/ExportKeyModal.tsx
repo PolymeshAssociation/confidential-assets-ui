@@ -1,67 +1,53 @@
+import { downloadKeyFile } from '@/components/key/keyFileDownload';
 import type { ConfidentialKey } from '@/context/confidential-key/types';
-import { decryptKey } from '@/services/confidential/encryption';
-import { getKey } from '@/services/storage/keyStorage';
-import { Button, Group, Stack, Text, TextInput } from '@mantine/core';
+import { keyFileErrorMessage } from '@/services/confidential/keyManager';
+import { Button, Group, PasswordInput, Stack, Text } from '@mantine/core';
 import { useState } from 'react';
 
 interface ExportKeyModalProps {
   keyToExport: ConfidentialKey;
+  /** The stored DART key file JSON. */
   exportKey: (params: { publicKey: string }) => string;
+  /** Throws unless the password opens the key file. */
+  verifyKeyPassword: (params: {
+    publicKey: string;
+    password: string;
+  }) => Promise<void>;
   onSuccess: () => void;
   onCancel: () => void;
-  onError: (error: string) => void;
 }
 
+/**
+ * Downloads the stored DART key file. The file is encrypted with the key's
+ * password; asking for it first makes sure the backup can be opened.
+ */
 export function ExportKeyModal({
   keyToExport,
   exportKey,
+  verifyKeyPassword,
   onSuccess,
   onCancel,
 }: ExportKeyModalProps) {
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isExporting, setIsExporting] = useState(false);
 
   const handleExport = async () => {
-    const input = document.getElementById(
-      'export-password-input',
-    ) as HTMLInputElement;
-    const password = input?.value;
-
     if (!password) {
       setError('Please enter your password');
       return;
     }
 
     setIsExporting(true);
-
     try {
-      // Get the stored key
-      const storedKey = getKey(keyToExport.publicKey);
-      if (!storedKey) {
-        throw new Error('Key not found');
-      }
-
-      // Verify password by attempting to decrypt
-      await decryptKey({
-        encryptedKey: storedKey.private,
-        password,
-      });
-
-      // Password is correct, export the key
-      const keyJson = exportKey({ publicKey: keyToExport.publicKey });
-      const blob = new Blob([keyJson], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${keyToExport.alias.replace(/\s+/g, '_')}_backup.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-
+      await verifyKeyPassword({ publicKey: keyToExport.publicKey, password });
+      downloadKeyFile(
+        exportKey({ publicKey: keyToExport.publicKey }),
+        keyToExport.alias,
+      );
       onSuccess();
-    } catch {
-      setError('Incorrect password');
+    } catch (e) {
+      setError(keyFileErrorMessage(e));
     } finally {
       setIsExporting(false);
     }
@@ -70,20 +56,33 @@ export function ExportKeyModal({
   return (
     <Stack gap="sm">
       <Text size="sm">
-        Enter your password to export a backup of "{keyToExport.alias}".
+        Download "{keyToExport.alias}" as a DART key file. The file is encrypted
+        with this key's password: you need the password to import it. Enter it
+        to confirm.
       </Text>
-      <TextInput
-        id="export-password-input"
-        type="password"
+      <PasswordInput
         label="Password"
         placeholder="Enter password"
         data-autofocus
         required
+        value={password}
         error={error}
-        onChange={() => setError('')}
+        disabled={isExporting}
+        onChange={(e) => {
+          setPassword(e.currentTarget.value);
+          setError('');
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') handleExport();
+        }}
       />
+      {isExporting && (
+        <Text size="xs" c="dimmed">
+          Checking the password. This takes a few seconds.
+        </Text>
+      )}
       <Group justify="flex-end" gap="sm">
-        <Button variant="subtle" onClick={onCancel}>
+        <Button variant="subtle" onClick={onCancel} disabled={isExporting}>
           Cancel
         </Button>
         <Button color="polyPink" loading={isExporting} onClick={handleExport}>

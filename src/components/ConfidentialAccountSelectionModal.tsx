@@ -1,4 +1,5 @@
 import { useConfidentialKey } from '@/hooks/useConfidentialKey';
+import { shortenHex } from '@/utils/shortenHex';
 import {
   Alert,
   Badge,
@@ -26,6 +27,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import classes from './ConfidentialAccountSelectionModal.module.css';
 import { TruncatedWithCopy } from './TruncatedWithCopy';
+import { DemoKeyBadge, DemoKeyRefusedNote } from './demo/DemoKeyBadge';
 
 interface ConfidentialAccountSelectionModalProps {
   opened: boolean;
@@ -36,8 +38,14 @@ export function ConfidentialAccountSelectionModal({
   opened,
   onClose,
 }: ConfidentialAccountSelectionModalProps) {
-  const { keys, selectedKey, selectKey, isInitialized, keepUnlocked } =
-    useConfidentialKey();
+  const {
+    keys,
+    selectedKey,
+    selectKey,
+    isKeyRefused,
+    isInitialized,
+    keepUnlocked,
+  } = useConfidentialKey();
   const { colorScheme } = useMantineColorScheme();
   const navigate = useNavigate();
 
@@ -83,7 +91,7 @@ export function ConfidentialAccountSelectionModal({
       opened={opened && isInitialized}
       onClose={onClose}
       title={
-        hasNoAccounts ? 'No Confidential Accounts' : 'Confidential Accounts'
+        hasNoAccounts ? 'No confidential accounts' : 'Confidential accounts'
       }
       centered
       size="md"
@@ -99,7 +107,7 @@ export function ConfidentialAccountSelectionModal({
           <>
             <Alert
               icon={<IconAlertCircle size={20} />}
-              title="No Confidential Accounts Available"
+              title="No confidential accounts available"
               color="yellow"
             >
               <Text size="sm">
@@ -113,7 +121,8 @@ export function ConfidentialAccountSelectionModal({
               </Text>
               <List spacing="xs" size="sm">
                 <List.Item>
-                  Create a new confidential account in the Key Management page
+                  Create a new confidential account on the Confidential accounts
+                  page
                 </List.Item>
                 <List.Item>
                   You can generate a new account or import an existing one
@@ -124,7 +133,7 @@ export function ConfidentialAccountSelectionModal({
               </List>
             </div>
 
-            <Alert color="blue" variant="light">
+            <Alert color="blue">
               <Text size="sm">
                 <strong>Tip:</strong> Confidential accounts are used to manage
                 confidential assets on the Polymesh blockchain. They provide
@@ -151,20 +160,18 @@ export function ConfidentialAccountSelectionModal({
                 <Text fw={600} size="lg" lh={1.2} lineClamp={2}>
                   {selectedKey.alias}
                 </Text>
+                {selectedKey.account !== null && (
+                  <Text size="sm" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
+                    Account {selectedKey.account}
+                  </Text>
+                )}
                 {keepUnlocked ? (
                   <Tooltip label="Account is unlocked">
-                    <Badge size="sm" color="green" variant="light">
-                      Unlocked
-                    </Badge>
+                    <Badge color="green">Unlocked</Badge>
                   </Tooltip>
                 ) : (
                   <Tooltip label="Account is locked">
-                    <Badge
-                      size="sm"
-                      color="gray"
-                      variant="light"
-                      leftSection={<IconLock size={12} />}
-                    >
+                    <Badge color="gray" leftSection={<IconLock size={12} />}>
                       Locked
                     </Badge>
                   </Tooltip>
@@ -172,12 +179,12 @@ export function ConfidentialAccountSelectionModal({
               </Group>
 
               <TruncatedWithCopy
-                label="Public Key"
+                label="Public key"
                 value={selectedKey.publicKey}
               />
 
               <TruncatedWithCopy
-                label="Encryption Key"
+                label="Encryption key"
                 value={selectedKey.encryptionPublicKey}
               />
 
@@ -224,7 +231,9 @@ export function ConfidentialAccountSelectionModal({
                   <Box
                     key={key.publicKey}
                     component="button"
+                    disabled={isKeyRefused(key.publicKey)}
                     onClick={() => {
+                      if (isKeyRefused(key.publicKey)) return;
                       selectKey({ publicKey: key.publicKey });
                       setSearch('');
                       onClose();
@@ -240,6 +249,10 @@ export function ConfidentialAccountSelectionModal({
                           <Text size="sm" fw={500} lineClamp={1}>
                             {key.alias}
                           </Text>
+                          <DemoKeyBadge
+                            publicKey={key.publicKey}
+                            refused={isKeyRefused(key.publicKey)}
+                          />
                           {key.registeredDid && (
                             <Tooltip label="Registered on-chain">
                               <Badge size="xs" color="green" variant="dot">
@@ -249,8 +262,22 @@ export function ConfidentialAccountSelectionModal({
                           )}
                         </Group>
                         <Text size="xs" c="dimmed" ff="monospace" lineClamp={1}>
-                          {`${key.publicKey.substring(0, 12)}...${key.publicKey.slice(-12)}`}
+                          {key.account !== null && (
+                            <Text
+                              span
+                              inherit
+                              ff="var(--mantine-font-family)"
+                              data-testid="account-selection-index"
+                            >
+                              {`Account ${key.account} · `}
+                            </Text>
+                          )}
+                          {shortenHex(key.publicKey, { head: 10, tail: 12 })}
                         </Text>
+                        <DemoKeyRefusedNote
+                          publicKey={key.publicKey}
+                          refused={isKeyRefused(key.publicKey)}
+                        />
                       </Stack>
                       {selectedKey?.publicKey === key.publicKey && (
                         <IconCheck
@@ -285,7 +312,7 @@ export function ConfidentialAccountSelectionModal({
             onClick={handleCreateAccount}
             color="polyPink"
           >
-            Create Account
+            Create account
           </Button>
           <Button variant="subtle" color="gray" onClick={onClose}>
             Close

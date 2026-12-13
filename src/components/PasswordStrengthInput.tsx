@@ -1,10 +1,11 @@
-import { MIN_PASSWORD_LENGTH } from '@/config/passwordConfig';
-import type { PasswordStrength } from '@/types/password';
 import {
-  checkPasswordBreach,
-  getStrength,
-  getStrengthPercentage,
-} from '@/utils/passwordValidation';
+  ENABLE_BREACH_CHECK,
+  MIN_PASSWORD_LENGTH,
+} from '@/config/passwordConfig';
+import type { PasswordBreachCheck } from '@/hooks/usePasswordBreachCheck';
+import { BREACH_CHECK_NOTE } from '@/hooks/usePasswordBreachCheck';
+import { formatCount } from '@/utils/formatText';
+import { getStrength, getStrengthPercentage } from '@/utils/passwordValidation';
 import {
   Alert,
   Box,
@@ -16,14 +17,19 @@ import {
 } from '@mantine/core';
 import {
   IconAlertTriangle,
+  IconBulb,
   IconCheck,
   IconInfoCircle,
 } from '@tabler/icons-react';
-import { useEffect, useState } from 'react';
 
 interface PasswordStrengthInputProps {
   value: string;
   onChange: (value: string) => void;
+  /**
+   * The breach check of this password (`usePasswordBreachCheck`), run when the form is
+   * submitted. Nothing is checked while the password is typed.
+   */
+  breachCheck: Pick<PasswordBreachCheck, 'result' | 'checking'>;
   label?: string;
   placeholder?: string;
   required?: boolean;
@@ -34,41 +40,16 @@ interface PasswordStrengthInputProps {
 export function PasswordStrengthInput({
   value,
   onChange,
+  breachCheck,
   label = 'Password',
   placeholder = 'Enter password',
   required = false,
   error,
   description,
 }: PasswordStrengthInputProps) {
-  const [strength, setStrength] = useState<PasswordStrength>('weak');
-  const [isCheckingBreach, setIsCheckingBreach] = useState(false);
-  const [breachInfo, setBreachInfo] = useState<{
-    isBreached: boolean;
-    breachCount: number;
-    error?: string;
-  } | null>(null);
-
-  // Calculate strength immediately
-  useEffect(() => {
-    setStrength(getStrength(value));
-  }, [value]);
-
-  // Check for breaches with debounce
-  useEffect(() => {
-    if (!value || value.length < MIN_PASSWORD_LENGTH) {
-      setBreachInfo(null);
-      return;
-    }
-
-    const timeoutId = setTimeout(async () => {
-      setIsCheckingBreach(true);
-      const result = await checkPasswordBreach(value);
-      setBreachInfo(result);
-      setIsCheckingBreach(false);
-    }, 500); // Debounce 500ms
-
-    return () => clearTimeout(timeoutId);
-  }, [value]);
+  const strength = getStrength(value);
+  const breachInfo = breachCheck.result;
+  const isCheckingBreach = breachCheck.checking;
 
   const strengthPercentage = getStrengthPercentage(strength);
   const meetsMinLength = value.length >= MIN_PASSWORD_LENGTH;
@@ -104,6 +85,19 @@ export function PasswordStrengthInput({
         description={description}
       />
 
+      {ENABLE_BREACH_CHECK && (
+        <Group gap="xs" mt="xs" wrap="nowrap" align="flex-start">
+          <IconInfoCircle
+            size={14}
+            color="gray"
+            style={{ flexShrink: 0, marginTop: 2 }}
+          />
+          <Text size="xs" c="dimmed">
+            {BREACH_CHECK_NOTE}
+          </Text>
+        </Group>
+      )}
+
       {value && (
         <Box mt="xs">
           <Progress
@@ -130,14 +124,19 @@ export function PasswordStrengthInput({
               <IconInfoCircle size={14} color="gray" />
             )}
             <Text size="xs" c={meetsMinLength ? 'teal' : 'dimmed'}>
-              At least {MIN_PASSWORD_LENGTH} characters ({value.length}/
-              {MIN_PASSWORD_LENGTH})
+              At least {MIN_PASSWORD_LENGTH} characters
+              {meetsMinLength
+                ? ''
+                : ` (${MIN_PASSWORD_LENGTH - value.length} more needed)`}
             </Text>
           </Group>
 
-          <Text size="xs" c="dimmed" mb={5}>
-            💡 Longer passwords are more secure (16+ characters recommended)
-          </Text>
+          <Group gap="xs" mb={5} wrap="nowrap">
+            <IconBulb size={14} color="gray" style={{ flexShrink: 0 }} />
+            <Text size="xs" c="dimmed">
+              Longer passwords are more secure (16+ characters recommended)
+            </Text>
+          </Group>
 
           {/* Breach check status */}
           {isCheckingBreach && (
@@ -149,27 +148,38 @@ export function PasswordStrengthInput({
             </Group>
           )}
 
+          {!ENABLE_BREACH_CHECK && meetsMinLength && (
+            <Group gap="xs" mt="xs" wrap="nowrap">
+              <IconInfoCircle
+                size={14}
+                color="gray"
+                style={{ flexShrink: 0 }}
+              />
+              <Text size="xs" c="dimmed">
+                The breach check is turned off: this password was not checked
+                against known data breaches.
+              </Text>
+            </Group>
+          )}
+
           {breachInfo?.error && (
             <Alert
               icon={<IconAlertTriangle size={16} />}
               color="yellow"
-              variant="light"
               mt="xs"
             >
-              <Text size="xs">{breachInfo.error}</Text>
+              <Text size="xs">
+                The breach check could not run: this password was not checked
+                against known data breaches. {breachInfo.error}
+              </Text>
             </Alert>
           )}
 
           {breachInfo?.isBreached && !breachInfo.error && (
-            <Alert
-              icon={<IconAlertTriangle size={16} />}
-              color="red"
-              variant="light"
-              mt="xs"
-            >
+            <Alert icon={<IconAlertTriangle size={16} />} color="red" mt="xs">
               <Text size="xs" fw={600}>
                 This password has been found in{' '}
-                {breachInfo.breachCount.toLocaleString()} data breaches
+                {formatCount(breachInfo.breachCount)} data breaches
               </Text>
               <Text size="xs" mt={4}>
                 Please choose a different password for better security.
@@ -178,8 +188,10 @@ export function PasswordStrengthInput({
           )}
 
           {breachInfo &&
+            !isCheckingBreach &&
             !breachInfo.isBreached &&
             !breachInfo.error &&
+            !breachInfo.disabled &&
             meetsMinLength && (
               <Group gap="xs" mt="xs">
                 <IconCheck size={14} color="green" />

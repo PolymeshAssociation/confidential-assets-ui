@@ -1,19 +1,7 @@
+import { CopyIconButton } from '@/components/common/CopyIconButton';
 import { useConfidentialKey } from '@/hooks/useConfidentialKey';
-import {
-  Accordion,
-  ActionIcon,
-  Alert,
-  CopyButton,
-  Stack,
-  Text,
-  TextInput,
-} from '@mantine/core';
-import {
-  IconAlertCircle,
-  IconCheck,
-  IconCopy,
-  IconKey,
-} from '@tabler/icons-react';
+import { Accordion, Alert, Stack, Text, TextInput } from '@mantine/core';
+import { IconAlertCircle, IconKey } from '@tabler/icons-react';
 
 export function PublicKeyExporter() {
   const { selectedKey } = useConfidentialKey();
@@ -22,7 +10,7 @@ export function PublicKeyExporter() {
     return (
       <Alert
         icon={<IconAlertCircle size={16} />}
-        title="No Confidential Account Selected"
+        title="No confidential account selected"
         color="yellow"
       >
         Please select a confidential account to view the associated public keys.
@@ -36,65 +24,31 @@ export function PublicKeyExporter() {
     <Accordion variant="separated" radius="md" defaultValue={null}>
       <Accordion.Item value="keys">
         <Accordion.Control icon={<IconKey size={20} />}>
-          <Text fw={500}>Your Public Keys</Text>
+          <Text fw={500}>Your public keys</Text>
           <Text size="xs" c="dimmed">
             Share these keys to receive assets
           </Text>
         </Accordion.Control>
         <Accordion.Panel>
           <Stack gap="md">
-            <Alert
-              icon={<IconAlertCircle size={16} />}
-              color="blue"
-              variant="light"
-            >
+            <Alert icon={<IconAlertCircle size={16} />} color="blue">
               Share these keys with others so they can send you assets. These
               are safe to share publicly.
             </Alert>
 
             <TextInput
-              label="Account Public Key"
+              label="Account public key"
               value={publicKey}
               readOnly
-              rightSection={
-                <CopyButton value={publicKey} timeout={2000}>
-                  {({ copied, copy }) => (
-                    <ActionIcon
-                      color={copied ? 'teal' : 'gray'}
-                      variant="subtle"
-                      onClick={copy}
-                    >
-                      {copied ? (
-                        <IconCheck size={16} />
-                      ) : (
-                        <IconCopy size={16} />
-                      )}
-                    </ActionIcon>
-                  )}
-                </CopyButton>
-              }
+              rightSection={<CopyIconButton value={publicKey} timeout={2000} />}
             />
 
             <TextInput
-              label="Encryption Public Key"
+              label="Encryption public key"
               value={encryptionPublicKey}
               readOnly
               rightSection={
-                <CopyButton value={encryptionPublicKey} timeout={2000}>
-                  {({ copied, copy }) => (
-                    <ActionIcon
-                      color={copied ? 'teal' : 'gray'}
-                      variant="subtle"
-                      onClick={copy}
-                    >
-                      {copied ? (
-                        <IconCheck size={16} />
-                      ) : (
-                        <IconCopy size={16} />
-                      )}
-                    </ActionIcon>
-                  )}
-                </CopyButton>
+                <CopyIconButton value={encryptionPublicKey} timeout={2000} />
               }
             />
           </Stack>

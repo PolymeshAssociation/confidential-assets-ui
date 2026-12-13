@@ -16,30 +16,24 @@ export interface CheckAccountRegistrationParams {
 }
 
 /**
- * Check if an account public key is registered to a DID on-chain
+ * Reads `confidentialAssets.accountDid` for an account public key.
  *
  * @param params - Check registration parameters
  * @returns The DID the account is registered to, or null if not registered
+ * @throws When the read fails. A failed read is never reported as "not registered": the
+ *   caller shows it as a failed lookup.
  */
 export async function checkAccountRegistration(
   params: CheckAccountRegistrationParams,
 ): Promise<string | null> {
   const { accountPublicKey, polkadotApi } = params;
 
-  try {
-    // Query the chain to see if this account public key is registered to a DID
-    const result =
-      await polkadotApi.query.confidentialAssets.accountDid(accountPublicKey);
+  const result =
+    await polkadotApi.query.confidentialAssets.accountDid(accountPublicKey);
 
-    // Check if result is None/null or has a value
-    if (result.isNone || result.isEmpty) {
-      return null;
-    }
-
-    // Extract the DID from the result
-    return result.toString();
-  } catch {
-    // Return null on error rather than throwing - we'll assume not registered
+  if (result.isNone || result.isEmpty) {
     return null;
   }
+
+  return result.toString();
 }

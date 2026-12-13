@@ -31,8 +31,8 @@ export function RenameKeyModal({
       <Text size="sm">Enter a new alias for the key "{keyToRename.alias}"</Text>
       <TextInput
         id="rename-input"
-        label="New Alias"
-        placeholder="New Key Name"
+        label="New alias"
+        placeholder="New key name"
         defaultValue={keyToRename.alias}
         data-autofocus
         maxLength={50}

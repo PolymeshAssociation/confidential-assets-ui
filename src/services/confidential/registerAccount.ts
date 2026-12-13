@@ -5,14 +5,13 @@
  * linking them to the user's Polymesh identity.
  */
 
-import type { TransactionState } from '@/context/transaction';
-import { confidentialKeyManager } from '@/services/confidential/keyManager';
+import type { SubmitTransaction } from '@/services/transaction/types';
 import type { ConfidentialAccountPublicKeys } from '@/types/confidential';
+import { hexByteLength } from '@/utils/hex';
 import type { ApiPromise } from '@polkadot/api';
-import type { SubmittableExtrinsic } from '@polkadot/api/types';
-import type { ISubmittableResult } from '@polkadot/types/types';
-import { hexToU8a, u8aToHex } from '@polkadot/util';
-import type { AccountKeys } from '@polymesh/polymesh-dart-wasm';
+import type { ChainRecord } from './chainRecord';
+import { envelopeOf, recordOf, registeredDidOf } from './chainRecord';
+import type { DartApi } from './dartApi';
 
 export interface RegisterAccountParams {
   /**
@@ -26,23 +25,14 @@ export interface RegisterAccountParams {
   polkadotApi: ApiPromise;
 
   /**
-   * The AccountKeys instance for the confidential account.
+   * The holder of the confidential account's keys (the DART worker in the browser).
    */
-  accountKeys: AccountKeys;
+  dart: DartApi;
 
   /**
    * Transaction submission function from useTransaction hook
    */
-  submitTransaction: (params: {
-    tx: SubmittableExtrinsic<'promise', ISubmittableResult>;
-    tag: string;
-    onStatusChange?: (state: TransactionState) => void;
-  }) => Promise<{
-    txHash: string;
-    blockHash: string;
-    blockNumber: number;
-    txIndex: number;
-  }>;
+  submitTransaction: SubmitTransaction;
 
   /**
    * Optional callback for status updates during proof generation
@@ -57,13 +47,17 @@ export interface RegisterAccountResult {
   blockNumber: number;
   txIndex: number;
   publicKeys: ConfidentialAccountPublicKeys;
+  /** The public record: the keys, bound to the signer's identity. */
+  chainRecord: ChainRecord;
 }
 
 /**
  * Register confidential account on-chain
  *
  * Generates a SCALE-encoded account registration proof (which includes the public keys
- * and zero-knowledge proof) and submits it to the chain to link DART keys with a DID.
+ * and zero-knowledge proof) with `keys.accountRegistrationProof(did)`, in the worker
+ * (`dartHandler.ts`), and submits it with `confidentialAssets.registerAccounts` to link DART
+ * keys with a DID.
  *
  * @param params - Registration parameters
  * @returns Transaction result with public keys
@@ -74,62 +68,44 @@ export async function registerConfidentialAccount(
   const {
     did,
     polkadotApi,
-    accountKeys,
+    dart,
     submitTransaction,
     onProofGenerating,
     onProofGenerated,
   } = params;
 
-  // Get public keys for return value
-  const publicKeys = await confidentialKeyManager.getPublicKeys();
+  const publicKeys = await dart.publicKeys();
 
-  // Generate the account registration proof
+  // Generate the SCALE-encoded proof (public keys and ZK proof). The library checks the DID
+  // (32 bytes, hex or bytes) and throws InvalidInput otherwise.
   onProofGenerating?.();
-
-  let proofBytes: Uint8Array;
-  try {
-    // Convert DID to Uint8Array if it's a string
-    let didBytes: Uint8Array;
-    if (typeof did === 'string') {
-      // Remove '0x' prefix if present and convert hex to bytes
-      didBytes = hexToU8a(did);
-    } else {
-      didBytes = did;
-    }
-
-    // Validate DID is 32 bytes
-    if (didBytes.length !== 32) {
-      throw new Error(
-        `DID must be exactly 32 bytes, got ${
-          didBytes.length
-        } bytes. DID hex: ${u8aToHex(didBytes)}`,
-      );
-    }
-
-    // Generate the SCALE-encoded proof (includes public keys and ZK proof)
-    const proof = accountKeys.registerAccountProof(didBytes);
-    proofBytes = proof.toBytes();
-  } catch (error) {
-    console.error('Failed to generate account registration proof:', error);
-    throw new Error(
-      `Failed to generate account registration proof: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-  }
+  const { proofHex } = await dart.accountRegistrationProof({ did });
 
   onProofGenerated?.();
 
   // Submit transaction
-  const tx = polkadotApi.tx.confidentialAssets.registerAccounts(proofBytes);
+  const tx = polkadotApi.tx.confidentialAssets.registerAccounts(proofHex);
 
   const result = await submitTransaction({
     tx,
     tag: 'confidentialAssets.registerAccounts',
   });
 
+  const chainRecord = recordOf(
+    envelopeOf('registerAccounts', result, polkadotApi),
+    { bytes: hexByteLength(proofHex), count: 1 },
+    [],
+    {
+      call: 'registerAccounts',
+      accountPublicKey: publicKeys.accountPublicKey,
+      encryptionPublicKey: publicKeys.encryptionPublicKey,
+      did: registeredDidOf(result.events, polkadotApi),
+    },
+  );
+
   return {
     ...result,
     publicKeys,
+    chainRecord,
   };
 }
