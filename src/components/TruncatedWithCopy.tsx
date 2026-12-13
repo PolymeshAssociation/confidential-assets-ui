@@ -1,29 +1,12 @@
+import { CopyIconButton } from '@/components/common/CopyIconButton';
+import { shortenHex } from '@/utils/shortenHex';
 import type { MantineSize } from '@mantine/core';
-import { ActionIcon, CopyButton, Group, Text, Tooltip } from '@mantine/core';
-import { IconCheck, IconCopy } from '@tabler/icons-react';
+import { Group, Text } from '@mantine/core';
 
 interface TruncatedWithCopyProps {
   value: string;
   label?: string;
-  prefixLength?: number;
-  suffixLength?: number;
   size?: MantineSize | (string & {}) | number;
-}
-
-function formatValue(
-  value: string,
-  prefixLength: number,
-  suffixLength: number,
-): string {
-  if (!value) {
-    return '';
-  }
-
-  if (value.length <= prefixLength + suffixLength + 3) {
-    return value;
-  }
-
-  return `${value.substring(0, prefixLength)}...${value.substring(value.length - suffixLength)}`;
 }
 
 const ICON_SIZES: Record<string, number> = {
@@ -46,14 +29,12 @@ function getIconSize(size: MantineSize | (string & {}) | number): number {
   return 14; // Default fallback
 }
 
+/** A value shortened to its first and last six digits (`0x123456…abcdef`), with a copy button. */
 export function TruncatedWithCopy({
   value,
   label,
-  prefixLength = value.startsWith('0x') ? 8 : 6,
-  suffixLength = 6,
   size = 'xs',
 }: TruncatedWithCopyProps) {
-  const truncated = formatValue(value, prefixLength, suffixLength);
   const iconSize = getIconSize(size);
 
   const textProps =
@@ -73,33 +54,12 @@ export function TruncatedWithCopy({
           {label}:
         </Text>
       )}
-      <Text c="dis" {...textProps}>
-        {truncated}
-      </Text>
-      <CopyButton value={value} timeout={1000}>
-        {({ copied, copy }) => (
-          <Tooltip
-            label={copied ? 'Copied' : `Copy${label ? ` ${label}` : ''}`}
-            withArrow
-          >
-            <ActionIcon
-              size={iconSize}
-              variant="subtle"
-              color={copied ? 'teal' : 'gray'}
-              onClick={(event) => {
-                event.stopPropagation();
-                copy();
-              }}
-            >
-              {copied ? (
-                <IconCheck size={iconSize} />
-              ) : (
-                <IconCopy size={iconSize} />
-              )}
-            </ActionIcon>
-          </Tooltip>
-        )}
-      </CopyButton>
+      <Text {...textProps}>{shortenHex(value, { head: 6, tail: 6 })}</Text>
+      <CopyIconButton
+        value={value}
+        label={`Copy${label ? ` ${label}` : ''}`}
+        size={iconSize}
+      />
     </Group>
   );
 }

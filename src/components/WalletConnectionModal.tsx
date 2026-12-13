@@ -136,7 +136,7 @@ export function WalletConnectionModal({
     <Modal
       opened={opened}
       onClose={onClose}
-      title={hasInstalledWallets ? 'Connect Wallet' : 'No Wallet Found'}
+      title={hasInstalledWallets ? 'Connect wallet' : 'No wallet found'}
       centered
       size="md"
       transitionProps={{
@@ -150,7 +150,7 @@ export function WalletConnectionModal({
         {!hasInstalledWallets && (
           <Alert
             icon={<IconAlertCircle size={20} />}
-            title="No Compatible Wallet Detected"
+            title="No compatible wallet detected"
             color="red"
           >
             <Text size="sm">
@@ -235,10 +235,10 @@ export function WalletConnectionModal({
         {!hasInstalledWallets && (
           <>
             <Divider />
-            <Alert color="blue" variant="light">
+            <Alert color="blue">
               <Text size="sm">
                 <strong>After installing:</strong> Refresh this page and click
-                "Connect Wallet" to get started.
+                "Connect wallet" to get started.
               </Text>
             </Alert>
           </>

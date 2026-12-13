@@ -39,7 +39,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <Stack gap="lg">
             <Alert
               icon={<IconAlertCircle size={24} />}
-              title="Application Error"
+              title="Application error"
               color="red"
               variant="filled"
             >
@@ -48,7 +48,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
             <div>
               <Title order={3} mb="sm">
-                Error Details
+                Error details
               </Title>
               <Text size="sm" c="dimmed" mb="md">
                 {this.state.error?.message || 'An unexpected error occurred'}
@@ -76,7 +76,7 @@ export class ErrorBoundary extends Component<Props, State> {
             </div>
 
             <Button onClick={this.handleReload} size="md">
-              Reload Page
+              Reload page
             </Button>
           </Stack>
         </Container>

@@ -1,5 +1,6 @@
 import { useModal } from '@/hooks/useModal';
 import { usePolymesh } from '@/hooks/usePolymesh';
+import { shortenHex } from '@/utils/shortenHex';
 import { Button, Group, Loader, Stack, Text } from '@mantine/core';
 import { IconChevronDown } from '@tabler/icons-react';
 import { Identicon } from './Identicon';
@@ -57,7 +58,7 @@ export function SigningKeySelectionButton() {
                 truncate="end"
               >
                 {selectedAccount.name ||
-                  `${selectedAccount.address.substring(0, 6)}...${selectedAccount.address.slice(-4)}`}
+                  shortenHex(selectedAccount.address, { head: 6, tail: 4 })}
               </Text>
             </Stack>
             <Identicon address={selectedAccount.address} size="32px" />

@@ -1,5 +1,6 @@
 import { useModal } from '@/hooks/useModal';
 import { usePolymesh } from '@/hooks/usePolymesh';
+import { shortenHex } from '@/utils/shortenHex';
 import {
   ActionIcon,
   Alert,
@@ -106,7 +107,7 @@ export function SigningKeySelectionModal({
     <Modal
       opened={shouldOpen}
       onClose={onClose}
-      title={hasNoAccounts ? 'No Accounts Found' : 'Signing Keys'}
+      title={hasNoAccounts ? 'No accounts found' : 'Signing keys'}
       centered
       size="md"
       transitionProps={{
@@ -122,7 +123,7 @@ export function SigningKeySelectionModal({
           <>
             <Alert
               icon={<IconAlertCircle size={20} />}
-              title="No Accounts Available"
+              title="No accounts available"
               color="yellow"
             >
               <Text size="sm">
@@ -149,7 +150,7 @@ export function SigningKeySelectionModal({
               </List>
             </div>
 
-            <Alert color="blue" variant="light">
+            <Alert color="blue">
               <Text size="sm">
                 <strong>Tip:</strong> Most wallets have a settings or
                 permissions section where you can manage which applications can
@@ -175,14 +176,14 @@ export function SigningKeySelectionModal({
               <Identicon address={selectedAccount.address} size="40px" />
               <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
                 <Text fw={600} size="lg" lh={1.2} lineClamp={2}>
-                  {selectedAccount.name || 'Unknown Key'}
+                  {selectedAccount.name || 'Unknown key'}
                 </Text>
 
                 <Group gap={6} wrap="nowrap">
                   <Text size="sm" c="dimmed" ff="monospace" lineClamp={1}>
                     {selectedAccount.address}
                   </Text>
-                  <Tooltip label="Copy Address">
+                  <Tooltip label="Copy address">
                     <ActionIcon
                       variant="subtle"
                       size="xs"
@@ -314,7 +315,7 @@ export function SigningKeySelectionModal({
                         <Stack gap={0} style={{ minWidth: 0 }}>
                           <Text size="sm" fw={500} lineClamp={1}>
                             {account.name ||
-                              `${account.address.substring(0, 8)}...`}
+                              shortenHex(account.address, { head: 8, tail: 0 })}
                           </Text>
                           <Text
                             size="xs"
@@ -322,7 +323,10 @@ export function SigningKeySelectionModal({
                             ff="monospace"
                             lineClamp={1}
                           >
-                            {`${account.address.substring(0, 12)}...${account.address.slice(-12)}`}
+                            {shortenHex(account.address, {
+                              head: 12,
+                              tail: 12,
+                            })}
                           </Text>
                         </Stack>
                       </Group>
@@ -364,7 +368,7 @@ export function SigningKeySelectionModal({
             leftSection={<IconWallet size="1rem" />}
             onClick={handleSwitchWallet}
           >
-            Switch Wallet
+            Switch wallet
           </Button>
           <Button
             variant="subtle"
