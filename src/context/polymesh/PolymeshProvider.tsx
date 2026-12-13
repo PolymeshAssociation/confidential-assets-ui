@@ -1,7 +1,7 @@
+import { NODE_URL } from '@/config/env';
 import { useNotification } from '@/hooks/useNotification';
-import { apolloClient } from '@/services/apollo';
+import { openAccountStateStorage } from '@/services/confidential/stateChainMigration';
 import { getErrorMessage } from '@/utils/error';
-import { ApolloProvider } from '@apollo/client/react';
 import type { ApiPromise } from '@polkadot/api';
 import type { BrowserExtensionSigningManager as SigningManagerType } from '@polymeshassociation/browser-extension-signing-manager';
 import { BrowserExtensionSigningManager } from '@polymeshassociation/browser-extension-signing-manager';
@@ -13,7 +13,7 @@ import type { ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PolymeshContext } from './PolymeshContext';
 import type { Account, Wallet } from './types';
-import { NODE_URL, PRIORITY_EXTENSIONS, STORAGE_KEYS } from './types';
+import { PRIORITY_EXTENSIONS, STORAGE_KEYS } from './types';
 
 export function PolymeshProvider({ children }: { children: ReactNode }) {
   const { showError } = useNotification();
@@ -74,7 +74,7 @@ export function PolymeshProvider({ children }: { children: ReactNode }) {
           err instanceof Error ? err.message : 'Failed to connect wallet';
 
         showError(errorMessage);
-        console.error('Wallet connection error:', err);
+        console.error('[Polymesh Provider] Wallet connection error:', err);
 
         // Clear state on error
         setSigningManager(null);
@@ -101,7 +101,10 @@ export function PolymeshProvider({ children }: { children: ReactNode }) {
         setSelectedAccount(account);
         localStorage.setItem(STORAGE_KEYS.SELECTED_ACCOUNT, account.address);
       } catch (err) {
-        console.error('Failed to set signing account:', err);
+        console.error(
+          '[Polymesh Provider] Failed to set signing account:',
+          err,
+        );
         showError('Failed to select account');
         throw err;
       }
@@ -134,7 +137,7 @@ export function PolymeshProvider({ children }: { children: ReactNode }) {
         setAccountIdentity(null);
       }
     } catch (error) {
-      console.error('Error refreshing identity:', error);
+      console.error('[Polymesh Provider] Error refreshing identity:', error);
       throw error;
     }
   }, [sdk, selectedAccount]);
@@ -154,10 +157,14 @@ export function PolymeshProvider({ children }: { children: ReactNode }) {
           });
           if (!sdkRef.current) {
             sdkRef.current = sdkInstance;
+            const api = sdkInstance._polkadotApi;
+            const genesis = api.genesisHash.toHex();
+            // Before anything reads account states: they are saved per chain.
+            await openAccountStateStorage(api, genesis);
             setSdk(sdkInstance);
-            setPolkadotApi(sdkInstance._polkadotApi);
-            setGenesisHash(sdkInstance._polkadotApi.genesisHash.toHex());
-            console.log(`Connected to ${NODE_URL}`);
+            setPolkadotApi(api);
+            setGenesisHash(genesis);
+            console.log(`[Polymesh Provider] Connected to ${NODE_URL}`);
           }
           setIsConnected(true);
         }
@@ -167,7 +174,10 @@ export function PolymeshProvider({ children }: { children: ReactNode }) {
             ? error.message
             : 'Failed to connect to Polymesh';
         setError(errorMessage);
-        console.error('Polymesh SDK connection error:', error);
+        console.error(
+          '[Polymesh Provider] Polymesh SDK connection error:',
+          error,
+        );
       } finally {
         setIsConnecting(false);
       }
@@ -194,7 +204,7 @@ export function PolymeshProvider({ children }: { children: ReactNode }) {
     const lastWalletId = localStorage.getItem(STORAGE_KEYS.LAST_WALLET_ID);
     if (lastWalletId) {
       connectWallet(lastWalletId).catch((err) => {
-        console.error('Auto-reconnect failed:', err);
+        console.error('[Polymesh Provider] Auto-reconnect failed:', err);
         // Clear localStorage on failed auto-reconnect to prevent infinite retry
         localStorage.removeItem(STORAGE_KEYS.LAST_WALLET_ID);
       });
@@ -311,7 +321,10 @@ export function PolymeshProvider({ children }: { children: ReactNode }) {
             showError(`Failed to initialize wallet: ${errorMessage}`);
           }
 
-          console.error('Error attaching signing manager:', error);
+          console.error(
+            '[Polymesh Provider] Error attaching signing manager:',
+            error,
+          );
 
           // Clear signing manager - this will trigger the effect to clean up all wallet state
           setSigningManager(null);
@@ -363,7 +376,10 @@ export function PolymeshProvider({ children }: { children: ReactNode }) {
 
         setIsAccountLoading(false);
       } catch (error) {
-        console.error('Error subscribing to account data:', error);
+        console.error(
+          '[Polymesh Provider] Error subscribing to account data:',
+          error,
+        );
         setAccountBalance(null);
         setAccountIdentity(null);
         setIsAccountLoading(false);
@@ -412,10 +428,8 @@ export function PolymeshProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <ApolloProvider client={apolloClient}>
-      <PolymeshContext.Provider value={value}>
-        {children}
-      </PolymeshContext.Provider>
-    </ApolloProvider>
+    <PolymeshContext.Provider value={value}>
+      {children}
+    </PolymeshContext.Provider>
   );
 }

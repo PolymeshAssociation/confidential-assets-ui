@@ -1,3 +1,4 @@
+import { RoleClaimsCard } from '@/components/roles';
 import { useModal } from '@/hooks/useModal';
 import { usePolymesh } from '@/hooks/usePolymesh';
 import { onboardAccount } from '@/services/onboarding';
@@ -58,7 +59,7 @@ export function HomePage() {
       notifications.update({
         id: notificationId,
         color: 'green',
-        title: 'Onboarding Successful',
+        title: 'Onboarding successful',
         message: `Received ${result.polyxAmount} POLYX and DID created!`,
         icon: <IconCheck size="1rem" />,
         loading: false,
@@ -70,7 +71,7 @@ export function HomePage() {
       notifications.update({
         id: notificationId,
         color: 'red',
-        title: 'Onboarding Failed',
+        title: 'Onboarding failed',
         message: getErrorMessage(error),
         loading: false,
         autoClose: false,
@@ -86,7 +87,7 @@ export function HomePage() {
     if (!isWalletConnected) {
       return (
         <Stack gap="md">
-          <Title order={3}>Connect Your Wallet</Title>
+          <Title order={3}>Connect your wallet</Title>
           <Text c="dimmed">
             Connect your Polymesh Wallet or other supported wallets to get
             started with confidential assets.
@@ -105,7 +106,7 @@ export function HomePage() {
             disabled={isWalletConnecting}
             fullWidth
           >
-            {isWalletConnecting ? 'Connecting...' : 'Connect Wallet'}
+            {isWalletConnecting ? 'Connecting...' : 'Connect wallet'}
           </Button>
         </Stack>
       );
@@ -115,7 +116,7 @@ export function HomePage() {
     if (!selectedAccount) {
       return (
         <Stack gap="md">
-          <Title order={3}>Select a Signing Key</Title>
+          <Title order={3}>Select a signing key</Title>
           <Text c="dimmed">
             Please select a key from your wallet to use for signing
             transactions.
@@ -127,7 +128,7 @@ export function HomePage() {
             onClick={openKeySelectionModal}
             fullWidth
           >
-            Select Key
+            Select key
           </Button>
         </Stack>
       );
@@ -148,7 +149,6 @@ export function HomePage() {
       return (
         <Stack gap="md">
           <Alert
-            variant="light"
             color="blue"
             title="Welcome to Polymesh Confidential Assets"
             icon={<IconShieldLock size={20} />}
@@ -180,7 +180,7 @@ export function HomePage() {
             loading={isOnboarding}
             fullWidth
           >
-            Get Test POLYX & DID
+            Get test POLYX & DID
           </Button>
         </Stack>
       );
@@ -190,9 +190,8 @@ export function HomePage() {
     return (
       <Stack gap="md">
         <Alert
-          variant="light"
           color="green"
-          title="Ready to Start"
+          title="Ready to start"
           icon={<IconCheck size={20} />}
         >
           Your account is set up and ready to use confidential assets.
@@ -206,7 +205,7 @@ export function HomePage() {
             variant="light"
             leftSection={<IconShieldLock size={20} />}
           >
-            Manage Confidential Account
+            Manage confidential account
           </Button>
           <Button
             component={Link}
@@ -215,7 +214,7 @@ export function HomePage() {
             variant="light"
             leftSection={<IconCoin size={20} />}
           >
-            Create and View Assets
+            Create and view assets
           </Button>
         </Group>
 
@@ -226,7 +225,7 @@ export function HomePage() {
           variant="outline"
           rightSection={<IconArrowRight size={20} />}
         >
-          Transfer Assets
+          Transfer assets
         </Button>
       </Stack>
     );
@@ -257,6 +256,15 @@ export function HomePage() {
       <Card padding="xl" shadow="sm" radius="md" withBorder>
         {renderContent()}
       </Card>
+
+      {isWalletConnected &&
+        selectedAccount &&
+        !isAccountLoading &&
+        accountIdentity && (
+          <Stack mt="xl">
+            <RoleClaimsCard did={accountIdentity} />
+          </Stack>
+        )}
 
       <Stack align="center" gap="md" mt={48}>
         <Text size="sm" c="dimmed" ta="center">

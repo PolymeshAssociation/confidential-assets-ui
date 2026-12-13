@@ -1,7 +1,12 @@
 import { ErrorBoundary } from '@/components';
+import { LibraryVersion } from '@/components/LibraryVersion';
 import { SigningKeySelectionButton } from '@/components/SigningKeySelectionButton';
+import { DemoMount } from '@/components/demo/DemoMount';
+import { IndexerStatusBadge } from '@/components/indexer';
 import { AssetProvider } from '@/context/asset';
+import { ChainRecordProvider } from '@/context/chain-record';
 import { ConfidentialKeyProvider } from '@/context/confidential-key';
+import { IndexerProvider } from '@/context/indexer';
 import { ModalProvider } from '@/context/modal';
 import { NotificationProvider } from '@/context/notification';
 import { PolymeshProvider } from '@/context/polymesh';
@@ -16,11 +21,14 @@ import { AssetManagementPage } from '@/pages/AssetManagementPage';
 import { GuidesPage } from '@/pages/GuidesPage';
 import { HomePage } from '@/pages/HomePage';
 import { KeyManagementPage } from '@/pages/KeyManagementPage';
+import { ObserverPage } from '@/pages/ObserverPage';
+import { OversightPage } from '@/pages/OversightPage';
 import { SettlementPage } from '@/pages/SettlementPage';
 import {
   ActionIcon,
   Alert,
   AppShell,
+  Box,
   Burger,
   Button,
   Container,
@@ -36,12 +44,15 @@ import {
   IconAlertCircle,
   IconArrowsExchange,
   IconChartBar,
+  IconEye,
   IconHelp,
   IconMoon,
+  IconScale,
   IconShieldLock,
   IconSun,
   IconUserShield,
   IconWallet,
+  type Icon,
 } from '@tabler/icons-react';
 import { useState } from 'react';
 import {
@@ -51,6 +62,21 @@ import {
   Routes,
   useLocation,
 } from 'react-router-dom';
+
+/** The pages in the navigation, in order. */
+const NAV_ITEMS: { label: string; icon: Icon; to: string }[] = [
+  { label: 'Dashboard', icon: IconChartBar, to: '/' },
+  {
+    label: 'Confidential accounts',
+    icon: IconUserShield,
+    to: '/confidential-accounts',
+  },
+  { label: 'Assets', icon: IconShieldLock, to: '/assets' },
+  { label: 'Transfers', icon: IconArrowsExchange, to: '/settlements' },
+  { label: 'Observer view', icon: IconEye, to: '/observer' },
+  { label: 'Auditing and mediation', icon: IconScale, to: '/oversight' },
+  { label: 'Guides', icon: IconHelp, to: '/guides' },
+];
 
 function AppLayout() {
   const { mode, toggleTheme } = useTheme();
@@ -106,12 +132,15 @@ function AppLayout() {
               }}
             >
               <Group gap="xs" wrap="nowrap">
+                {/* On a phone the icon alone stands for the logo: the selected key's name
+                    needs the room */}
                 <Image
                   src={`${import.meta.env.BASE_URL}polymesh-logo.svg`}
                   alt="Polymesh"
                   h={18}
                   w="auto"
                   fit="contain"
+                  visibleFrom="xs"
                 />
                 <Text
                   size="sm"
@@ -135,21 +164,37 @@ function AppLayout() {
                 variant="subtle"
                 color="polyPink"
                 rightSection={<IconUserShield size={20} />}
-                visibleFrom="md"
+                maw={{ base: 150, md: 280 }}
+                px={{ base: 'xs', md: 'md' }}
+                title={selectedKey.alias}
                 onClick={openConfidentialAccountModal}
               >
-                {selectedKey.alias}
+                <Text span inherit truncate="end">
+                  {selectedKey.alias}
+                </Text>
               </Button>
             ) : (
-              <Button
-                variant="light"
-                color="polyPink"
-                leftSection={<IconUserShield size={18} />}
-                visibleFrom="md"
-                onClick={openConfidentialAccountModal}
-              >
-                Confidential Account
-              </Button>
+              <>
+                <Button
+                  variant="light"
+                  color="polyPink"
+                  leftSection={<IconUserShield size={18} />}
+                  visibleFrom="md"
+                  onClick={openConfidentialAccountModal}
+                >
+                  Confidential account
+                </Button>
+                <ActionIcon
+                  variant="light"
+                  color="polyPink"
+                  size="lg"
+                  hiddenFrom="md"
+                  aria-label="Confidential account"
+                  onClick={openConfidentialAccountModal}
+                >
+                  <IconUserShield size={18} />
+                </ActionIcon>
+              </>
             )}
 
             {isWalletConnected ? (
@@ -162,7 +207,7 @@ function AppLayout() {
                 loading={isWalletConnecting}
                 visibleFrom="sm"
               >
-                Connect Wallet
+                Connect wallet
               </Button>
             )}
 
@@ -181,46 +226,17 @@ function AppLayout() {
 
       <AppShell.Navbar p="md">
         <Stack gap="xs">
-          <NavLink
-            label="Dashboard"
-            leftSection={<IconChartBar size={20} />}
-            component={Link}
-            to="/"
-            active={location.pathname === '/'}
-            onClick={() => setOpened(false)}
-          />
-          <NavLink
-            label="Confidential Accounts"
-            leftSection={<IconUserShield size={20} />}
-            component={Link}
-            to="/confidential-accounts"
-            active={location.pathname === '/confidential-accounts'}
-            onClick={() => setOpened(false)}
-          />
-          <NavLink
-            label="Assets"
-            leftSection={<IconShieldLock size={20} />}
-            component={Link}
-            to="/assets"
-            active={location.pathname === '/assets'}
-            onClick={() => setOpened(false)}
-          />
-          <NavLink
-            label="Transfers"
-            leftSection={<IconArrowsExchange size={20} />}
-            component={Link}
-            to="/settlements"
-            active={location.pathname === '/settlements'}
-            onClick={() => setOpened(false)}
-          />
-          <NavLink
-            label="Guides"
-            leftSection={<IconHelp size={20} />}
-            component={Link}
-            to="/guides"
-            active={location.pathname === '/guides'}
-            onClick={() => setOpened(false)}
-          />
+          {NAV_ITEMS.map(({ label, icon: NavIcon, to }) => (
+            <NavLink
+              key={to}
+              label={label}
+              leftSection={<NavIcon size={20} />}
+              component={Link}
+              to={to}
+              active={location.pathname === to}
+              onClick={() => setOpened(false)}
+            />
+          ))}
 
           {/* Selected Key Display (Mobile Only) */}
           {selectedKey && (
@@ -238,7 +254,7 @@ function AppLayout() {
               </Text>
               <NavLink
                 label={selectedKey.alias}
-                description="Active Confidential Account"
+                description="Active confidential account"
                 leftSection={<IconUserShield size={20} />}
                 onClick={() => {
                   openConfidentialAccountModal();
@@ -274,7 +290,7 @@ function AppLayout() {
           </Text>
           {isWalletConnected ? (
             <NavLink
-              label="Disconnect Wallet"
+              label="Disconnect wallet"
               leftSection={<IconWallet size={20} />}
               color="red"
               onClick={() => {
@@ -285,7 +301,7 @@ function AppLayout() {
             />
           ) : (
             <NavLink
-              label="Connect Wallet"
+              label="Connect wallet"
               leftSection={<IconWallet size={20} />}
               onClick={() => {
                 openWalletModal();
@@ -294,7 +310,17 @@ function AppLayout() {
               hiddenFrom="sm"
             />
           )}
+
+          <Text size="xs" c="dimmed" mt="md" mb="xs" px="xs" fw={500}>
+            INDEXER
+          </Text>
+          <Group px="xs">
+            <IndexerStatusBadge />
+          </Group>
         </Stack>
+        <Box mt="auto" pt="md">
+          <LibraryVersion />
+        </Box>
       </AppShell.Navbar>
 
       <AppShell.Main>
@@ -313,7 +339,7 @@ function AppLayout() {
             <Stack gap="lg">
               <Alert
                 icon={<IconAlertCircle size={24} />}
-                title="Connection Error"
+                title="Connection error"
                 color="red"
                 variant="filled"
               >
@@ -322,7 +348,7 @@ function AppLayout() {
 
               <div>
                 <Title order={3} mb="sm">
-                  Error Details
+                  Error details
                 </Title>
                 <Text size="sm" c="dimmed">
                   {error}
@@ -353,7 +379,7 @@ function AppLayout() {
               </div>
 
               <Button onClick={() => window.location.reload()} size="md">
-                Reload Page
+                Reload page
               </Button>
             </Stack>
           </Container>
@@ -367,8 +393,11 @@ function AppLayout() {
               />
               <Route path="/assets" element={<AssetManagementPage />} />
               <Route path="/settlements" element={<SettlementPage />} />
+              <Route path="/observer" element={<ObserverPage />} />
+              <Route path="/oversight" element={<OversightPage />} />
               <Route path="/guides" element={<GuidesPage />} />
             </Routes>
+            <DemoMount />
           </ErrorBoundary>
         )}
       </AppShell.Main>
@@ -382,17 +411,21 @@ export function App() {
       <ThemeProvider>
         <NotificationProvider>
           <PolymeshProvider>
-            <ConfidentialKeyProvider>
-              <ModalProvider>
-                <TransactionProvider>
-                  <AssetProvider>
-                    <SettlementProvider>
-                      <AppLayout />
-                    </SettlementProvider>
-                  </AssetProvider>
-                </TransactionProvider>
-              </ModalProvider>
-            </ConfidentialKeyProvider>
+            <IndexerProvider>
+              <ConfidentialKeyProvider>
+                <ModalProvider>
+                  <TransactionProvider>
+                    <ChainRecordProvider>
+                      <AssetProvider>
+                        <SettlementProvider>
+                          <AppLayout />
+                        </SettlementProvider>
+                      </AssetProvider>
+                    </ChainRecordProvider>
+                  </TransactionProvider>
+                </ModalProvider>
+              </ConfidentialKeyProvider>
+            </IndexerProvider>
           </PolymeshProvider>
         </NotificationProvider>
       </ThemeProvider>

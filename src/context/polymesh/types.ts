@@ -36,8 +36,6 @@ export interface PolymeshContextValue {
   refreshIdentity: () => Promise<void>;
 }
 
-export const NODE_URL = import.meta.env.VITE_POLYMESH_NODE_URL;
-
 // Priority wallet extensions
 export const PRIORITY_EXTENSIONS = [
   'polywallet',
