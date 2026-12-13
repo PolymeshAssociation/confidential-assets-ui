@@ -1,6 +1,6 @@
-import { buildExplorerUrl } from '@/utils/explorerUtils';
-import { Box, Button, Group, Text } from '@mantine/core';
-import { IconExternalLink } from '@tabler/icons-react';
+import { formatBlock } from '@/utils/formatText';
+import { Box, Group, Text } from '@mantine/core';
+import { ExplorerLink } from './chain/ExplorerLink';
 import { TruncatedWithCopy } from './TruncatedWithCopy';
 
 interface TransactionNotificationProps {
@@ -19,14 +19,6 @@ export function TransactionNotification({
   txIndex,
   error,
 }: TransactionNotificationProps & { error?: string }) {
-  // Build explorer URL if possible
-  const explorerUrl = buildExplorerUrl({
-    blockNumber,
-    blockHash,
-    extrinsicHash: txHash,
-    txIndex,
-  });
-
   return (
     <Box>
       {/* Transaction tag/method */}
@@ -48,23 +40,16 @@ export function TransactionNotification({
       <Group gap="md">
         {blockNumber !== undefined && (
           <Text size="xs" c="dimmed">
-            Block #{blockNumber.toLocaleString()}
+            Block #{formatBlock(blockNumber)}
           </Text>
         )}
 
-        {explorerUrl && (
-          <Button
-            component="a"
-            href={explorerUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            size="xs"
-            variant="subtle"
-            leftSection={<IconExternalLink size={14} />}
-          >
-            View on Explorer
-          </Button>
-        )}
+        <ExplorerLink
+          blockNumber={blockNumber}
+          blockHash={blockHash}
+          extrinsicHash={txHash}
+          txIndex={txIndex}
+        />
       </Group>
     </Box>
   );

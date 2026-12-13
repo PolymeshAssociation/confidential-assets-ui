@@ -1,87 +1,33 @@
 import { TransactionNotification } from '@/components';
 import { useModal } from '@/hooks/useModal';
 import { usePolymesh } from '@/hooks/usePolymesh';
-import { getErrorMessage } from '@/utils/error';
-import { notifications } from '@mantine/notifications';
-import type { ApiPromise, SubmittableResult } from '@polkadot/api';
-import type { SpRuntimeDispatchError } from '@polkadot/types/lookup';
-import type { ReactNode } from 'react';
-import { useCallback, useState } from 'react';
-import { TransactionContext } from './TransactionContext';
+import {
+  assertExpectedSigner,
+  bindToSigner,
+} from '@/services/transaction/expectedSigner';
+import { isTransactionError } from '@/services/transaction/outcome';
+import { signAndWatch } from '@/services/transaction/submit';
 import type {
   SubmitTransactionParams,
   TransactionResult,
   TransactionState,
   TransactionStatus,
-} from './types';
-import { TransactionStatus as Status } from './types';
-
-/**
- * Extract human-readable error message from ExtrinsicFailed event data
- */
-function extractErrorMessage(
-  dispatchError: SpRuntimeDispatchError,
-  polkadotApi: ApiPromise,
-): string {
-  if (!dispatchError) {
-    return 'Transaction failed on-chain';
-  }
-
-  // Handle Module error (most common case)
-  if (dispatchError.isModule) {
-    try {
-      const decoded = polkadotApi.registry.findMetaError(
-        dispatchError.asModule as Parameters<
-          typeof polkadotApi.registry.findMetaError
-        >[0],
-      );
-      return `${decoded.section}.${decoded.name}: ${decoded.docs
-        .join(' ')
-        .trim()}`;
-    } catch (error) {
-      console.error('Failed to decode module error:', error);
-      return `Module error: ${String(dispatchError.asModule)}`;
-    }
-  }
-
-  // Handle other error types
-  if (dispatchError.isBadOrigin) {
-    return 'Bad origin: The transaction origin is not valid';
-  }
-
-  if (dispatchError.isCannotLookup) {
-    return 'Cannot lookup: Failed to lookup some data';
-  }
-
-  if (dispatchError.isOther) {
-    return 'Other error: An unknown error occurred';
-  }
-
-  if (dispatchError.isToken) {
-    const tokenError =
-      dispatchError.asToken?.toString() || 'Unknown token error';
-    return `Token error: ${tokenError}`;
-  }
-
-  if (dispatchError.isArithmetic) {
-    const arithmeticError =
-      dispatchError.asArithmetic?.toString() || 'Unknown arithmetic error';
-    return `Arithmetic error: ${arithmeticError}`;
-  }
-
-  if (dispatchError.isTransactional) {
-    const transactionalError =
-      dispatchError.asTransactional?.toString() ||
-      'Unknown transactional error';
-    return `Transactional error: ${transactionalError}`;
-  }
-
-  // Fallback to string representation
-  return dispatchError.toString() || 'Transaction failed on-chain';
-}
+} from '@/services/transaction/types';
+import { TransactionStatus as Status } from '@/services/transaction/types';
+import { getErrorMessage } from '@/utils/error';
+import { notifications } from '@mantine/notifications';
+import type { ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { TransactionContext } from './TransactionContext';
 
 export function TransactionProvider({ children }: { children: ReactNode }) {
   const { selectedAccount, signingManager, polkadotApi } = usePolymesh();
+  // The account selected now, read when a transaction is submitted: a caller that started
+  // before the wallet's account changed (proofs take a while) must not sign as the old one.
+  const selectedAccountRef = useRef(selectedAccount);
+  useEffect(() => {
+    selectedAccountRef.current = selectedAccount;
+  }, [selectedAccount]);
   const { openWalletModal, openKeySelectionModal } = useModal();
   const [transactions, setTransactions] = useState<
     Map<string, TransactionState>
@@ -103,7 +49,8 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
 
   const submitTransaction = useCallback(
     async (params: SubmitTransactionParams): Promise<TransactionResult> => {
-      const { tx, tag, onStatusChange } = params;
+      const { tx, tag, onStatusChange, onSigned, expectedSigner } = params;
+      const selectedAccount = selectedAccountRef.current;
 
       if (!signingManager) {
         openWalletModal();
@@ -118,6 +65,10 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
       if (!polkadotApi) {
         throw new Error('Polkadot API not available');
       }
+
+      // Proofs bound to a signer (an instant settlement bundle): never sign them as another
+      // account. A plain error here means "never sent", so nothing is paid.
+      assertExpectedSigner(expectedSigner, selectedAccount.address);
 
       // Generate transaction ID
       const txId = `${tag}-${Date.now()}`;
@@ -157,216 +108,160 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
         loading: true,
       });
 
-      return new Promise((resolve, reject) => {
-        let unsub: (() => void) | undefined;
-
-        // Get the external signer from the signing manager
+      try {
         const externalSigner = signingManager.getExternalSigner();
-
-        tx.signAndSend(
-          selectedAccount.address,
-          { signer: externalSigner },
-          (result: SubmittableResult) => {
-            const { events, status } = result;
-            const txHash = result.txHash.toString();
-            const txIndex = result.txIndex;
-            const blockNumber = result.blockNumber?.toNumber();
-
-            try {
-              // Transaction approved and ready
-              if (status.type === 'Ready') {
-                updateStatus(Status.Running, { txHash });
-                notifications.update({
-                  id: notificationId,
-                  title: 'Transaction Submitted',
-                  message: `Transaction hash: ${txHash.substring(0, 10)}...`,
-                  color: 'blue',
-                  autoClose: false,
-                  loading: true,
-                });
-              }
-
-              // Transaction in block
-              if (status.isInBlock && status.asInBlock) {
-                const blockHash = status.asInBlock.toString();
-
-                // Check for success or failure in events
-                let succeeded = false;
-                let failed = false;
-                let errorMessage = '';
-                events.forEach((record) => {
-                  const { event } = record;
-                  if (polkadotApi.events.system.ExtrinsicSuccess.is(event)) {
-                    succeeded = true;
-                  } else if (
-                    polkadotApi.events.system.ExtrinsicFailed.is(event)
-                  ) {
-                    failed = true;
-                    // Extract human-readable error from DispatchError
-                    // data[0] contains the DispatchError
-                    const dispatchError = event.data.dispatchError;
-                    errorMessage = extractErrorMessage(
-                      dispatchError,
-                      polkadotApi,
-                    );
-                  }
-                });
-
-                if (succeeded) {
-                  updateStatus(Status.Succeeded, {
-                    txHash,
-                    blockHash,
-                    blockNumber,
-                    txIndex,
-                    events,
-                  });
-
-                  notifications.update({
-                    id: notificationId,
-                    title: 'Transaction In Block',
-                    message: (
-                      <TransactionNotification
-                        tag={tag}
-                        txHash={txHash}
-                        blockNumber={blockNumber}
-                        blockHash={blockHash}
-                        txIndex={txIndex}
-                      />
-                    ),
-                    color: 'blue',
-                    autoClose: false,
-                    loading: true,
-                  });
-                } else if (failed) {
-                  updateStatus(Status.Failed, {
-                    txHash,
-                    blockHash,
-                    blockNumber,
-                    txIndex,
-                    error: errorMessage,
-                  });
-
-                  notifications.update({
-                    id: notificationId,
-                    title: 'Transaction Failed',
-                    message: (
-                      <TransactionNotification
-                        tag={tag}
-                        txHash={txHash}
-                        blockNumber={blockNumber}
-                        blockHash={blockHash}
-                        txIndex={txIndex}
-                        error={errorMessage || 'Transaction failed on-chain'}
-                      />
-                    ),
-                    color: 'red',
-                    autoClose: false,
-                    loading: false,
-                  });
-
-                  reject(new Error(errorMessage || 'Transaction failed'));
-                  if (unsub) unsub();
-                }
-              }
-
-              // Transaction finalized
-              if (status.isFinalized && status.asFinalized) {
-                const finalizedBlockHash = status.asFinalized.toString();
-                const currentState = transactions.get(txId);
-
-                updateStatus(Status.Finalized, {
-                  ...currentState,
-                  finalizedBlockHash,
-                  finalizedBlockNumber: blockNumber,
-                });
-
-                notifications.update({
-                  id: notificationId,
-                  title: 'Transaction Finalized',
-                  message: (
-                    <TransactionNotification
-                      tag={tag}
-                      txHash={txHash}
-                      blockNumber={blockNumber}
-                      blockHash={finalizedBlockHash}
-                      txIndex={txIndex}
-                    />
-                  ),
-                  color: 'green',
-                  autoClose: false, // Persist notification with explorer link
-                  loading: false,
-                });
-
-                resolve({
-                  txHash,
-                  blockHash: finalizedBlockHash,
-                  blockNumber: blockNumber || 0,
-                  txIndex: txIndex || 0,
-                  events,
-                });
-
-                if (unsub) unsub();
-              }
-            } catch (err) {
-              const error = new Error(getErrorMessage(err));
-              updateStatus(Status.Failed, { error: error.message });
-
+        const result = await signAndWatch({
+          tx,
+          polkadotApi,
+          account: selectedAccount.address,
+          signer: externalSigner,
+          onSigned,
+          onReady: (txHash) => {
+            updateStatus(Status.Running, { txHash });
+            notifications.update({
+              id: notificationId,
+              title: 'Transaction submitted',
+              message: `Transaction hash: ${txHash.substring(0, 10)}...`,
+              color: 'blue',
+              autoClose: false,
+              loading: true,
+            });
+          },
+          onInBlock: ({
+            txHash,
+            blockHash,
+            blockNumber,
+            txIndex,
+            events,
+            error,
+          }) => {
+            if (error === undefined) {
+              updateStatus(Status.Succeeded, {
+                txHash,
+                blockHash,
+                blockNumber,
+                txIndex,
+                events,
+              });
               notifications.update({
                 id: notificationId,
-                title: 'Transaction Error',
-                message: error.message,
-                color: 'red',
+                title: 'Transaction in block',
+                message: (
+                  <TransactionNotification
+                    tag={tag}
+                    txHash={txHash}
+                    blockNumber={blockNumber}
+                    blockHash={blockHash}
+                    txIndex={txIndex}
+                  />
+                ),
+                color: 'blue',
                 autoClose: false,
-                loading: false,
-              });
-
-              reject(error);
-              if (unsub) unsub();
-            }
-          },
-        )
-          .then((unsubscribe: () => void) => {
-            unsub = unsubscribe;
-          })
-          .catch((err: Error) => {
-            // User rejected or other error before submission
-            const isRejected =
-              err.message?.includes('Cancelled') ||
-              err.message?.includes('rejected');
-
-            updateStatus(isRejected ? Status.Rejected : Status.Failed, {
-              error: err.message,
-            });
-
-            if (isRejected) {
-              notifications.hide(notificationId);
-              notifications.show({
-                title: 'Transaction Rejected',
-                message: 'You rejected the transaction',
-                color: 'orange',
-                autoClose: 3000,
+                loading: true,
               });
             } else {
+              updateStatus(Status.Failed, {
+                txHash,
+                blockHash,
+                blockNumber,
+                txIndex,
+                error,
+              });
               notifications.update({
                 id: notificationId,
-                title: 'Transaction Error',
-                message: err.message || 'Failed to submit transaction',
+                title: 'Transaction failed',
+                message: (
+                  <TransactionNotification
+                    tag={tag}
+                    txHash={txHash}
+                    blockNumber={blockNumber}
+                    blockHash={blockHash}
+                    txIndex={txIndex}
+                    error={error || 'Transaction failed on-chain'}
+                  />
+                ),
                 color: 'red',
                 autoClose: false,
                 loading: false,
               });
             }
+          },
+        });
 
-            reject(err);
+        updateStatus(Status.Finalized, {
+          txHash: result.txHash,
+          blockNumber: result.blockNumber,
+          txIndex: result.txIndex,
+          events: result.events,
+          finalizedBlockHash: result.blockHash,
+          finalizedBlockNumber: result.blockNumber,
+        });
+        notifications.update({
+          id: notificationId,
+          title: 'Transaction finalized',
+          message: (
+            <TransactionNotification
+              tag={tag}
+              txHash={result.txHash}
+              blockNumber={result.blockNumber}
+              blockHash={result.blockHash}
+              txIndex={result.txIndex}
+            />
+          ),
+          color: 'green',
+          // Closes by itself: Mantine shows at most 5 notifications (the default `limit`) and
+          // queues the rest, so persistent "Finalized" toasts hid each operation's own result
+          // toast.
+          autoClose: 10_000,
+          loading: false,
+        });
+        return result;
+      } catch (err) {
+        const submission = isTransactionError(err) ? err.submission : undefined;
+
+        if (submission?.stage === 'included') {
+          // Failed in a block: status and notification were set in onInBlock.
+          throw err;
+        }
+
+        const message = getErrorMessage(err);
+        if (submission?.stage === 'notSent' && submission.userRejected) {
+          updateStatus(Status.Rejected, { error: message });
+          notifications.hide(notificationId);
+          notifications.show({
+            title: 'Transaction rejected',
+            message: 'You rejected the transaction',
+            color: 'orange',
+            autoClose: 3000,
           });
-      });
+        } else if (submission?.stage === 'lost') {
+          updateStatus(Status.Aborted, { error: message });
+          notifications.update({
+            id: notificationId,
+            title: 'Transaction outcome unknown',
+            message: `${message}. It may still land, so nothing was undone. If it spends a saved account state, that state is checked against the chain automatically.`,
+            color: 'yellow',
+            autoClose: false,
+            loading: false,
+          });
+        } else {
+          updateStatus(Status.Failed, { error: message });
+          notifications.update({
+            id: notificationId,
+            title: 'Transaction error',
+            message: message || 'Failed to submit transaction',
+            color: 'red',
+            autoClose: false,
+            loading: false,
+          });
+        }
+        throw err;
+      }
     },
     [
-      selectedAccount,
       signingManager,
       polkadotApi,
       updateTransaction,
-      transactions,
       openWalletModal,
       openKeySelectionModal,
     ],
@@ -387,9 +282,15 @@ export function TransactionProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const bindSigner = useCallback(
+    () => bindToSigner(submitTransaction, selectedAccountRef.current?.address),
+    [submitTransaction],
+  );
+
   const value = {
     transactions,
     submitTransaction,
+    bindSigner,
     getTransaction,
     clearTransaction,
   };
