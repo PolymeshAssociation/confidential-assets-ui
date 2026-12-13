@@ -6,14 +6,23 @@
 
 import { accountGuides } from './accounts';
 import { assetGuides } from './assets';
+import { demoGuides } from './demo';
 import { gettingStartedGuides } from './getting-started';
 import { transferGuides } from './transfers';
 import type { GuideCategory } from './types';
 
 export const guideCategories: GuideCategory[] = [
   {
+    id: 'guided-demo',
+    title: 'Guided demo',
+    description:
+      'See what the chain shows and what stays private, on a local development chain.',
+    icon: 'IconPlayerPlay',
+    guides: demoGuides,
+  },
+  {
     id: 'getting-started',
-    title: 'Getting Started',
+    title: 'Getting started',
     description:
       'New to confidential assets? Start here to understand the basics.',
     icon: 'IconRocket',
@@ -21,14 +30,14 @@ export const guideCategories: GuideCategory[] = [
   },
   {
     id: 'accounts',
-    title: 'Confidential Accounts',
+    title: 'Confidential accounts',
     description: 'Create and manage your confidential accounts.',
     icon: 'IconUserShield',
     guides: accountGuides,
   },
   {
     id: 'assets',
-    title: 'Managing Assets',
+    title: 'Managing assets',
     description: 'Create, register for, and manage confidential assets.',
     icon: 'IconCoin',
     guides: assetGuides,

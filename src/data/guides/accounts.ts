@@ -9,171 +9,252 @@ import type { Guide } from './types';
 export const accountGuides: Guide[] = [
   {
     id: 'what-is-confidential-account',
-    title: 'What is a Confidential Account?',
+    title: 'What is a confidential account?',
     description:
-      'A confidential account is a special cryptographic identity that allows you to hold and transfer assets privately on Polymesh.',
+      'Balances are stored as commitments that only the key holder can open. A confidential account holds your hidden balances and generates the proofs that move them. It is separate from your wallet.',
     sections: [
       {
-        title: 'Account vs Signing Key',
+        title: 'Account vs signing key',
         description:
-          "Your confidential account is separate from your wallet's signing key. While your signing key authorizes blockchain transactions, your confidential account is used for zero-knowledge proofs generation and verification and holds your private asset balances.",
+          'Your wallet signing key pays fees and signs transactions. Your confidential account holds your encrypted balances, generates zero-knowledge proofs and decrypts the transfers you are part of.',
       },
       {
-        title: 'Two Key Pairs',
+        title: 'Two key pairs',
         description:
-          'Each confidential account has two cryptographic key pairs: an Account Key (for managing balances and generating proofs) and an Encryption Key (for decrypting transaction details so authorized parties can read them).',
+          'Each confidential account has an account key, which proves you own the account and its balances, and an encryption key, which lets you read transfers encrypted for you. Auditors and mediators are identified by their encryption key.',
       },
       {
-        title: 'Encrypted Storage',
+        title: 'One recovery phrase, many accounts',
         description:
-          'For this application the seed used to generate your confidential account is encrypted with a password and stored in your browser. Only you can unlock it with your password. Unlike your wallet, confidential account keys are stored locally as they are required for zero-knowledge proofs and decrypting transfer details—always export a backup!',
+          'Your keys come from a 24-word recovery phrase. One phrase can create many accounts: each account has a number, its account index, starting at 0. The same phrase and index always give the same keys.',
+      },
+      {
+        title: 'Stored as an encrypted key file',
+        description:
+          'The app stores each account as a DART key file in your browser, encrypted with your password. The recovery phrase itself is never stored. Your keys stay on your device because proofs and decryption happen there.',
       },
     ],
     behindTheScenes:
-      'Confidential accounts use homomorphic encryption (based on the ElGamal scheme) for balance confidentiality and zero-knowledge proofs to verify transaction validity. The account key generates proofs that you have sufficient funds, while the encryption key allows designated auditors and mediators to decrypt transaction details.',
+      'The recovery phrase is a standard BIP-39 mnemonic. The app derives a master seed from it and then the account keys for the chosen account index. The key file records the derivation path, so you can see which index it holds. Balances are encrypted on chain, and each change is proven with a zero-knowledge proof that the chain verifies.',
     learnMoreUrl: 'https://assets.polymesh.network/P-DART-v1.pdf',
     learnMoreLabel: 'P-DART Technical Paper',
-    relatedGuides: ['creating-account', 'registering-account'],
+    relatedGuides: [
+      'creating-account',
+      'accounts-from-phrase',
+      'exporting-account',
+      'registering-account',
+    ],
   },
   {
     id: 'creating-account',
-    title: 'Creating Your First Confidential Account',
+    title: 'Creating your first confidential account',
     description:
-      'Learn how to generate a new confidential account that you can use to hold and transfer private assets.',
+      'Your keys come back from your recovery phrase. Generate a recovery phrase, write it down, and protect the new account with a password.',
     prerequisites: ['Wallet connected', 'DID created'],
     steps: [
       {
-        title: 'Navigate to Confidential Accounts',
+        title: 'Open Confidential accounts',
         description:
-          'Click on "Confidential Accounts" in the navigation menu to go to the account management page.',
+          'Click "Confidential accounts" in the navigation menu, then click "Generate new keys".',
       },
       {
-        title: 'Click "Generate New"',
+        title: 'Write down the 24 words',
         description:
-          'Click the generate button to create a new confidential account.',
-      },
-      {
-        title: 'Enter a Name',
-        description:
-          'Give your account a memorable name (alias) to help you identify it later. This name is only stored locally.',
-      },
-      {
-        title: 'Set a Password',
-        description:
-          'Choose a strong password to encrypt your account. This password protects your private keys stored in the browser.',
-        tip: 'Use a unique password.',
+          'The app shows a 24-word recovery phrase. Write the words down, in order, and keep them somewhere safe and offline. Tick "I have written down all 24 words in order" to continue.',
         warning:
-          "If you forget your password, you won't be able to access your confidential account.",
+          'The words are shown only once and the app never stores them. Anyone with these words controls the account. Never share them, and never type them into a site you do not trust.',
       },
       {
-        title: 'Save Your Account',
+        title: 'Confirm three words',
         description:
-          'Click Generate to create the account. Your encrypted account will be stored in your browser.',
+          'Enter the words the app asks for, by position. This checks that you wrote the phrase down correctly.',
+      },
+      {
+        title: 'Name the account and set a password',
+        description:
+          'Give the account a name (stored only in this browser) and choose a strong password. The password encrypts the key file stored in your browser.',
+        tip: "For another account of a phrase you already use, open that account's card and choose Add account.",
+        info: 'If you forget the password, you can import the recovery phrase in another browser or browser profile and set a new password there. Your balance state for each asset stays in the old browser and does not come along.',
+      },
+      {
+        title: 'Create the account',
+        description:
+          'The app encrypts the keys into a DART key file and saves it in your browser. The account appears in your list.',
       },
     ],
     behindTheScenes:
-      "When you generate an account, the system creates a random seed. This seed is used to derive two Pallas cryptographic key pairs (Account Key and Encryption Key) when required. It is the seed that is encrypted with your password and stored in your browser's localStorage, not the keys themselves.",
+      'The phrase is generated in your browser. The app derives the account keys from the phrase and the account index, encrypts them into a DART key file with your password, and then drops the phrase from memory. Encrypting takes a few seconds on purpose: it makes guessing the password slow.',
     relatedGuides: ['registering-account', 'exporting-account'],
   },
   {
     id: 'registering-account',
-    title: 'Registering Your Account On-Chain',
+    title: 'Registering your account on-chain',
     description:
-      'Before you can receive assets, you must register your confidential account on the Polymesh blockchain. This links your account to your on chain identity.',
+      'Balances are stored as commitments that only the key holder can open. Before you can hold an asset, register your confidential account on chain. This links it to your on-chain identity (DID).',
     prerequisites: [
       'Confidential account created',
       'POLYX for transaction fees',
     ],
     steps: [
       {
-        title: 'Click "Register"',
+        title: 'Click "Register on-chain"',
         description:
-          'On the Confidential Account Management page, select your confidential account. If it is not registered, click the "Register On-Chain" button to start instructions.',
+          'On the Confidential accounts page, select your account. If it is not registered, click "Register on-chain".',
       },
       {
-        title: 'Unlock Your Account',
+        title: 'Unlock your account',
         description:
-          'If your confidential account is currently locked, you will be prompted to enter your password to unlock it for proof generation.',
+          'If the account is locked, enter its password. The app needs the keys to generate the proof.',
       },
       {
-        title: 'Approve in Wallet',
+        title: 'Approve in wallet',
         description:
-          "Once the proof is generated your wallet will prompt you to sign the transaction. This registers your account's public keys on the blockchain.",
-        info: 'Registration only needs to be done once per account. After registration, your account is permanently linked to your DID.',
+          'Once the proof is ready, your wallet asks you to sign the transaction. It registers the account public keys on chain.',
+        info: 'Registration is done once per account. After that, the account is linked to your DID.',
       },
       {
-        title: 'Wait for Confirmation',
+        title: 'Wait for confirmation',
         description:
-          'The blockchain will process your registration. Once confirmed, the display will update to show the associated DID and Registered status.',
+          'Once confirmed, the account shows its DID and a Registered status.',
       },
     ],
     behindTheScenes:
-      "Registration creates a zero-knowledge proof that proves you own the account (without revealing the private keys) and submits it to the blockchain. The chain verifies this proof and adds your account's public key to the global registry, linking it to your DID so you can hold regulate assets.",
+      'Registration sends a zero-knowledge proof that you own the account keys, without revealing them. The chain checks the proof and records the account public keys against your DID.',
     relatedGuides: ['creating-account', 'what-is-confidential-account'],
   },
   {
     id: 'exporting-account',
-    title: 'Importing & Exporting Accounts',
+    title: 'Importing & exporting accounts',
     description:
-      'Learn how to backup your confidential account and restore it in another browser or device.',
-    steps: [
+      'Your keys come back from your recovery phrase. Back up an account and restore it in another browser, from its recovery phrase or from a DART key file.',
+    sections: [
       {
-        title: 'Export Your Account',
+        title: 'Import from the recovery phrase',
         description:
-          'On the account management page, click the export icon next to your account. You will be prompted for your password to confirm the export. Your encrypted account file will be downloaded.',
-        warning:
-          'Store this backup file and the password securely. The file contains your encrypted seed for key derivation. If you lose it or the password, you will not be able to access your account.',
+          'Click "Import key" and choose "Recovery phrase". Enter the 24 words, then a name and a new password. The phrase recovers the account keys on any device.',
+        tip: 'If you used another account index, set it under "Advanced options". Set a BIP-39 passphrase there only if you used one when creating the phrase elsewhere.',
       },
       {
-        title: 'Import an Account',
+        title: 'Export a key file',
         description:
-          'Click the "Import" button and select your previously exported account file.',
+          'Click the "Export key file" icon next to an account and enter its password. The app downloads the stored DART key file (name.dart.json), exactly as stored.',
+        info: 'The key file is encrypted with your password, so it is protected by your password; use a strong one. Anyone who has the file still needs the password.',
       },
       {
-        title: 'Enter the Password',
+        title: 'Import a key file',
         description:
-          'Enter the password you used when the account was created. This decrypts and verifies the account.',
+          'Click "Import key" and choose "Key file". Upload or paste the file and enter its password. The account is added with the same password.',
       },
       {
-        title: 'Account Restored',
+        title: 'Import a secret key (advanced)',
         description:
-          'Your account is now available in this browser. You may need to register it on-chain if using a new identity.',
+          'The "Secret key (advanced)" tab accepts a hex secret key exported by other DART tools. Treat that key like the recovery phrase.',
+      },
+      {
+        title: 'After importing',
+        description:
+          'Keys are not the whole story. Your balances on each asset are tracked in this browser. If the imported account is registered for assets this browser holds no state for, the app offers to recover them: it rebuilds each state from your key and the chain, after you unlock the account. Nothing starts until you choose Recover now.',
+        info: 'See "Recovering your balances" for what recovery reads and who sees it.',
       },
     ],
     behindTheScenes:
-      'The export file contains your confidential account details, including your encrypted seed for key derivation. The password encrypts the private key material, so even if someone obtains the file, they cannot access your funds without the password.',
-    relatedGuides: ['account-security', 'creating-account'],
+      'A DART key file is JSON. Its name, derivation path and public keys are in clear text so the app can show them before you unlock it. The secret keys are encrypted with a key derived from your password (scrypt). A wrong password, or a file that was changed, fails to open.',
+    relatedGuides: [
+      'account-security',
+      'creating-account',
+      'recovering-balances',
+    ],
+  },
+  {
+    id: 'accounts-from-phrase',
+    title: 'More accounts from one recovery phrase',
+    description:
+      'Your keys come back from your recovery phrase. One recovery phrase holds many accounts. Each has a number, starting at 0, and its own keys, so you can keep separate balances or roles under one backup.',
+    prerequisites: ['A key made from a recovery phrase'],
+    steps: [
+      {
+        title: 'Open Add account',
+        description:
+          'On the Confidential accounts page, open the card of an account made from the phrase and choose "Add account".',
+        info: 'A key with "No derivation path" (imported from a secret key, or from a key file that records no path) has no account number on record, so the action is off. Use Import key with the recovery phrase and an account index instead.',
+      },
+      {
+        title: 'Type the recovery phrase',
+        description:
+          "Type the phrase of that account, and its BIP-39 passphrase if it has one. The app checks that the words give that account's keys at its number. The phrase is used in this browser only and is not stored.",
+      },
+      {
+        title: 'Choose the account',
+        description:
+          'The app lists the accounts of the phrase and marks those already on this device. The next one not in use is selected. Using the lowest free number means another device can find all your accounts again by counting up from 0.',
+      },
+      {
+        title: 'Find accounts registered on chain',
+        description:
+          'On a new device, choose "Look for accounts already registered on chain" to find the accounts of the phrase that are registered but not stored here, and add them.',
+        info: 'This asks the node whether each of the listed account keys of this phrase is registered. The node operator can see that these keys were asked about together, and can link them to earlier lookups made on the same connection, such as the check of the keys stored here.',
+      },
+      {
+        title: 'Name and password',
+        description:
+          'Name each account and choose its password: the password of the account you started from, or a new one.',
+        info: 'Each account is stored as its own encrypted key file. The password protects the file on this device; the recovery phrase restores the account anywhere.',
+      },
+      {
+        title: 'Recover balances',
+        description:
+          'If an added account is registered for assets this device holds no state for, the app offers to recover them once the dialog closes. See "Recovering your balances".',
+      },
+    ],
+    behindTheScenes:
+      "Each account's keys are computed from the seed of the phrase and the account's path, m/44'/595'/{n}'/0/0. On chain, each account is a separate pair of public keys. The chain records no phrase and no account number, and the keys of two accounts cannot be linked from the keys alone. Accounts can still be linked by how they are used, for example when they are registered to the same identity.",
+    relatedGuides: [
+      'what-is-confidential-account',
+      'exporting-account',
+      'recovering-balances',
+    ],
   },
   {
     id: 'account-security',
-    title: 'Account Security Best Practices',
+    title: 'Account security best practices',
     description:
-      'Important security considerations for managing your confidential accounts.',
+      'Your keys come back from your recovery phrase. What to protect, what is safe to keep, and what to do with keys from earlier versions.',
     sections: [
       {
-        title: 'Always Export Backups',
+        title: 'Back up the recovery phrase',
         description:
-          "Your confidential account is stored only in your browser. If you clear browser data or switch devices, you'll lose access without a backup. Export your account immediately after creating it and store the backup securely.",
-        warning: 'Losing your backup means losing access to your funds.',
-      },
-      {
-        title: 'Use Strong Passwords',
-        description:
-          'Choose a unique, strong password for each confidential account. Password managers can help you generate and store secure passwords.',
-      },
-      {
-        title: 'Understand Auto-Lock',
-        description:
-          'Your confidential account automatically locks when you switch confidential accounts or disconnect your wallet. This protects your assets if someone else uses your browser.',
-      },
-      {
-        title: "Don't Share Your Password",
-        description:
-          'Never share your confidential account password or export file with untrusted parties. Anyone with both can access your private asset balances.',
+          'The 24-word phrase is the master backup: it recovers every account created from it. Write it down on paper and keep it offline. The app never stores it.',
         warning:
-          'Anyone with your file and password controls your funds. Treat them like your bank PIN.',
+          'Anyone with your phrase controls your accounts. Never share it, photograph it or paste it into a chat.',
+      },
+      {
+        title: 'Key files are protected by your password',
+        description:
+          'An exported key file is encrypted with its password, so it is protected by your password; use a strong one. You can keep copies of it as a backup. Keep the password separate from the file.',
+      },
+      {
+        title: 'Use strong passwords',
+        description:
+          'Choose a unique, strong password for each account. A password manager helps.',
+      },
+      {
+        title: 'Auto-lock',
+        description:
+          'The app unlocks your keys only for the operation that needs them and clears them from memory as soon as it ends. If you tick "Keep unlocked for 10 minutes", the keys are cleared 10 minutes after the last operation instead. Reloading the page, switching accounts or locking the account also clears them.',
+      },
+      {
+        title: 'Keys from before DART v1',
+        description:
+          'Keys created by earlier versions of this app are marked "Unsupported (pre-v1 key)". DART v1 cannot use them. Create a new account or import one, then register it. You can still rename or delete the old key.',
+      },
+      {
+        title: 'Local data',
+        description:
+          'Your balances on each asset are tracked in this browser. Clearing browser storage deletes them. Recover rebuilds them from your key and the chain in most cases, but not all (see "Recovering your balances"). Your recovery phrase (or a key file) can\'t be rebuilt: back it up.',
+        warning:
+          "Don't clear this browser's storage while you hold balances, unless Verify state on the Keys page has just verified each of them. If an update whose outcome is unknown lands after storage is cleared, recovery finds it on the chain.",
       },
     ],
-    relatedGuides: ['exporting-account'],
+    relatedGuides: ['exporting-account', 'viewing-balances'],
   },
 ];

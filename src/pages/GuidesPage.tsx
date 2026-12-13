@@ -4,6 +4,7 @@
  * User guides for understanding and using confidential assets on Polymesh
  */
 
+import { DemoGuideCard } from '@/components/demo/DemoGuideCard';
 import type { Guide } from '@/data/guides';
 import { findGuideById, guideCategories } from '@/data/guides';
 import {
@@ -30,6 +31,7 @@ import {
   IconCoin,
   IconExternalLink,
   IconInfoCircle,
+  IconPlayerPlay,
   IconRocket,
   IconUserShield,
 } from '@tabler/icons-react';
@@ -38,6 +40,7 @@ import { Link, useLocation } from 'react-router-dom';
 
 // Map icon names to components
 const iconMap: Record<string, React.ReactNode> = {
+  IconPlayerPlay: <IconPlayerPlay size={20} />,
   IconRocket: <IconRocket size={20} />,
   IconUserShield: <IconUserShield size={20} />,
   IconCoin: <IconCoin size={20} />,
@@ -47,12 +50,16 @@ const iconMap: Record<string, React.ReactNode> = {
 function GuideContent({ guide }: { guide: Guide }) {
   return (
     <Stack gap="md">
-      <Text>{guide.description}</Text>
+      {guide.interactive === 'demo' ? (
+        <DemoGuideCard />
+      ) : (
+        <Text>{guide.description}</Text>
+      )}
 
       {guide.prerequisites && guide.prerequisites.length > 0 && (
         <Box>
           <Text fw={600} size="sm" mb="xs">
-            What You'll Need
+            What you'll need
           </Text>
           <List size="sm" spacing="xs">
             {guide.prerequisites.map((prereq, index) => (
@@ -75,7 +82,6 @@ function GuideContent({ guide }: { guide: Guide }) {
               </Text>
               {section.tip && (
                 <Alert
-                  variant="light"
                   color="green"
                   icon={<IconBulb size={16} />}
                   mt="xs"
@@ -86,7 +92,6 @@ function GuideContent({ guide }: { guide: Guide }) {
               )}
               {section.info && (
                 <Alert
-                  variant="light"
                   color="blue"
                   icon={<IconInfoCircle size={16} />}
                   mt="xs"
@@ -97,7 +102,6 @@ function GuideContent({ guide }: { guide: Guide }) {
               )}
               {section.warning && (
                 <Alert
-                  variant="light"
                   color="yellow"
                   icon={<IconAlertTriangle size={16} />}
                   mt="xs"
@@ -150,7 +154,6 @@ function GuideContent({ guide }: { guide: Guide }) {
                     )}
                     {step.tip && (
                       <Alert
-                        variant="light"
                         color="green"
                         icon={<IconBulb size={16} />}
                         mt="xs"
@@ -161,7 +164,6 @@ function GuideContent({ guide }: { guide: Guide }) {
                     )}
                     {step.info && (
                       <Alert
-                        variant="light"
                         color="blue"
                         icon={<IconInfoCircle size={16} />}
                         mt="xs"
@@ -172,7 +174,6 @@ function GuideContent({ guide }: { guide: Guide }) {
                     )}
                     {step.warning && (
                       <Alert
-                        variant="light"
                         color="yellow"
                         icon={<IconAlertTriangle size={16} />}
                         mt="xs"
@@ -194,7 +195,7 @@ function GuideContent({ guide }: { guide: Guide }) {
           <Accordion.Item value="behind-the-scenes">
             <Accordion.Control icon={<IconInfoCircle size={16} />}>
               <Text size="sm" fw={500}>
-                What Happens Behind the Scenes
+                What happens behind the scenes
               </Text>
             </Accordion.Control>
             <Accordion.Panel>
@@ -215,7 +216,7 @@ function GuideContent({ guide }: { guide: Guide }) {
         >
           <Group gap={4}>
             <IconExternalLink size={14} />
-            {guide.learnMoreLabel || 'Learn More'}
+            {guide.learnMoreLabel || 'Learn more'}
           </Group>
         </Anchor>
       )}
@@ -224,7 +225,7 @@ function GuideContent({ guide }: { guide: Guide }) {
         <Box>
           <Divider my="sm" />
           <Text size="sm" fw={500} mb="xs">
-            Related Guides
+            Related guides
           </Text>
           <Group gap="xs">
             {guide.relatedGuides.map((relatedId) => {
@@ -296,7 +297,7 @@ export function GuidesPage() {
       <Stack gap="xl">
         <Box>
           <Title order={2} mb="xs">
-            User Guides
+            User guides
           </Title>
           <Text c="dimmed" maw={700}>
             Learn how to use confidential assets on Polymesh. These guides cover

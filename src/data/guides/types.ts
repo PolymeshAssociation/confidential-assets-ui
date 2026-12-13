@@ -30,6 +30,8 @@ export interface Guide {
   learnMoreUrl?: string;
   learnMoreLabel?: string;
   relatedGuides?: string[];
+  /** An interactive part shown under the description ('demo': the guided demo). */
+  interactive?: 'demo';
 }
 
 export interface GuideCategory {
