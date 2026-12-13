@@ -1,0 +1,206 @@
+{
+  "_source": "http://localhost:3001/graphql",
+  "_recordedAt": "2026-12-11",
+  "data": {
+    "_metadata": {
+      "lastProcessedHeight": 8789,
+      "lastProcessedTimestamp": "1797028639217",
+      "targetHeight": 8789,
+      "genesisHash": "0x3872ed20f3982ab7100fb56f4ead178852545a1520723d9a0381686a7e0618a5",
+      "chain": "Development",
+      "specName": "polymesh_dev",
+      "indexerHealthy": true,
+      "lastFinalizedVerifiedHeight": 8786
+    },
+    "subqueryVersions": {
+      "nodes": [
+        {
+          "version": "20.0.0-alpha.5"
+        }
+      ]
+    },
+    "stateUpdate": {
+      "fields": [
+        {
+          "name": "nodeId"
+        },
+        {
+          "name": "id"
+        },
+        {
+          "name": "kind"
+        },
+        {
+          "name": "leafId"
+        },
+        {
+          "name": "nullifier"
+        },
+        {
+          "name": "nullifierPrefix"
+        },
+        {
+          "name": "legId"
+        },
+        {
+          "name": "accountId"
+        },
+        {
+          "name": "assetId"
+        },
+        {
+          "name": "amount"
+        },
+        {
+          "name": "counter"
+        },
+        {
+          "name": "createdEventId"
+        },
+        {
+          "name": "leg"
+        },
+        {
+          "name": "leaf"
+        },
+        {
+          "name": "account"
+        },
+        {
+          "name": "asset"
+        },
+        {
+          "name": "createdEvent"
+        },
+        {
+          "name": "confidentialAccountAssetsByInitialUpdateId"
+        },
+        {
+          "name": "confidentialAccountsByConfidentialAccountAssetInitialUpdateIdAndAccountId"
+        },
+        {
+          "name": "confidentialAssetsByConfidentialAccountAssetInitialUpdateIdAndAssetId"
+        },
+        {
+          "name": "identitiesByConfidentialAccountAssetInitialUpdateIdAndIdentityId"
+        },
+        {
+          "name": "eventsByConfidentialAccountAssetInitialUpdateIdAndUpdatedEventId"
+        },
+        {
+          "name": "eventsByConfidentialAccountAssetInitialUpdateIdAndCreatedEventId"
+        }
+      ]
+    },
+    "leg": {
+      "fields": [
+        {
+          "name": "nodeId"
+        },
+        {
+          "name": "id"
+        },
+        {
+          "name": "settlementId"
+        },
+        {
+          "name": "legId"
+        },
+        {
+          "name": "encryptedData"
+        },
+        {
+          "name": "updatedEventId"
+        },
+        {
+          "name": "createdEventId"
+        },
+        {
+          "name": "settlement"
+        },
+        {
+          "name": "updatedEvent"
+        },
+        {
+          "name": "createdEvent"
+        },
+        {
+          "name": "accountStateUpdates"
+        },
+        {
+          "name": "affirmations"
+        },
+        {
+          "name": "confidentialCurveTreeLeavesByConfidentialAccountStateUpdateLegIdAndLeafId"
+        },
+        {
+          "name": "confidentialAccountsByConfidentialAccountStateUpdateLegIdAndAccountId"
+        },
+        {
+          "name": "confidentialAssetsByConfidentialAccountStateUpdateLegIdAndAssetId"
+        },
+        {
+          "name": "eventsByConfidentialAccountStateUpdateLegIdAndCreatedEventId"
+        },
+        {
+          "name": "confidentialSettlementsByConfidentialLegAffirmationLegIdAndSettlementId"
+        },
+        {
+          "name": "eventsByConfidentialLegAffirmationLegIdAndUpdatedEventId"
+        },
+        {
+          "name": "eventsByConfidentialLegAffirmationLegIdAndCreatedEventId"
+        }
+      ]
+    },
+    "accountAsset": {
+      "fields": [
+        {
+          "name": "nodeId"
+        },
+        {
+          "name": "id"
+        },
+        {
+          "name": "accountId"
+        },
+        {
+          "name": "assetId"
+        },
+        {
+          "name": "identityId"
+        },
+        {
+          "name": "counter"
+        },
+        {
+          "name": "initialUpdateId"
+        },
+        {
+          "name": "updatedEventId"
+        },
+        {
+          "name": "createdEventId"
+        },
+        {
+          "name": "account"
+        },
+        {
+          "name": "asset"
+        },
+        {
+          "name": "identity"
+        },
+        {
+          "name": "initialUpdate"
+        },
+        {
+          "name": "updatedEvent"
+        },
+        {
+          "name": "createdEvent"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "_source": "https://testnet-graphql.polymesh.live",
+  "_recordedAt": "2026-12-11",
+  "data": {
+    "_metadata": {
+      "lastProcessedHeight": 27101261,
+      "lastProcessedTimestamp": "1797028637058",
+      "targetHeight": 27101261,
+      "genesisHash": "0x2ace05e703aa50b48c0ccccfc8b424f7aab9a1e2c424ed12e45d20b1e8ffd0d6",
+      "chain": "Polymesh Testnet",
+      "specName": "polymesh_testnet",
+      "indexerHealthy": true,
+      "lastFinalizedVerifiedHeight": null
+    },
+    "subqueryVersions": {
+      "nodes": [
+        {
+          "version": "19.6.0"
+        },
+        {
+          "version": "19.7.0"
+        },
+        {
+          "version": "19.7.1"
+        }
+      ]
+    },
+    "stateUpdate": null,
+    "leg": {
+      "fields": [
+        {
+          "name": "nodeId"
+        },
+        {
+          "name": "id"
+        },
+        {
+          "name": "settlementId"
+        },
+        {
+          "name": "legId"
+        },
+        {
+          "name": "encryptedData"
+        },
+        {
+          "name": "createdBlockId"
+        },
+        {
+          "name": "updatedBlockId"
+        },
+        {
+          "name": "createdEventId"
+        },
+        {
+          "name": "settlement"
+        },
+        {
+          "name": "createdBlock"
+        },
+        {
+          "name": "updatedBlock"
+        },
+        {
+          "name": "createdEvent"
+        },
+        {
+          "name": "affirmations"
+        },
+        {
+          "name": "confidentialSettlementsByConfidentialLegAffirmationLegIdAndSettlementId"
+        },
+        {
+          "name": "blocksByConfidentialLegAffirmationLegIdAndCreatedBlockId"
+        },
+        {
+          "name": "blocksByConfidentialLegAffirmationLegIdAndUpdatedBlockId"
+        },
+        {
+          "name": "eventsByConfidentialLegAffirmationLegIdAndCreatedEventId"
+        }
+      ]
+    },
+    "accountAsset": {
+      "fields": [
+        {
+          "name": "nodeId"
+        },
+        {
+          "name": "id"
+        },
+        {
+          "name": "accountId"
+        },
+        {
+          "name": "assetId"
+        },
+        {
+          "name": "eventIdx"
+        },
+        {
+          "name": "createdBlockId"
+        },
+        {
+          "name": "updatedBlockId"
+        },
+        {
+          "name": "createdEventId"
+        },
+        {
+          "name": "account"
+        },
+        {
+          "name": "asset"
+        },
+        {
+          "name": "createdBlock"
+        },
+        {
+          "name": "updatedBlock"
+        },
+        {
+          "name": "createdEvent"
+        }
+      ]
+    }
+  }
+}

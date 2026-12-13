@@ -1,0 +1,34 @@
+{
+  "_source": "http://localhost:3001/graphql",
+  "_recordedAt": "2026-12-11",
+  "data": {
+    "confidentialAssets": {
+      "totalCount": 1,
+      "nodes": [
+        {
+          "assetId": 160,
+          "name": "A5 mint test 1797022302031",
+          "symbol": "AFIVE",
+          "decimals": 2,
+          "creatorId": "0x70ad95e458f35184bd4414d665a95129511c02b691f8f0469e46c950484d8012",
+          "totalSupply": "1000012",
+          "holders": {
+            "totalCount": 1
+          },
+          "mediators": {
+            "totalCount": 0
+          },
+          "encryptionKeys": {
+            "totalCount": 1
+          },
+          "createdEvent": {
+            "block": {
+              "blockId": 7734,
+              "datetime": "2026-12-11T20:51:48"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

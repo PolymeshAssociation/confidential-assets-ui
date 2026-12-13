@@ -1,0 +1,104 @@
+{
+  "_source": "http://localhost:3001/graphql",
+  "_recordedAt": "2026-12-11",
+  "pages": [
+    {
+      "data": {
+        "confidentialLegs": {
+          "totalCount": 102,
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "WyJjcmVhdGVkX2V2ZW50X2lkX2FzYyIsImlkX2FzYyIsWyIwMDAwMDAwMjA5LzAwMDAwMDAwMDIiLCIweDdlNzVjZWI2NmYyNmZiYWZjNjE4ZWRlM2Q2NGM5NzkxMmNmZjZmNmZlMGZiOTljOTRjMGZkMzlmYWMyMmQyOTAvMCIsIjc2YTQzYzdmLTNkNjktNGI3MC04ZjBiLTY5MDUxNTNlNmIxYiJdXQ=="
+          },
+          "nodes": [
+            {
+              "settlementId": "0x49e52ec16490865ae29f5a919840e0f26c7cc011738775e458ca6aa801b23753",
+              "legId": 0,
+              "encryptedData": "0xa20d3695816d5bfd39aaff361c9ca27c509607c92c12b3d2586b2c0f4846231a17630dff2027a304aa61f858d54895b1f16724f5606bd9c9d362b128bee46a27cd075064cc12aef7b31efc3a6a594da4ca7d535647cd176c13c6b81a8305d0a600e4f833ac5f499e5d2148a1adfde3fa4ce8a54174c23cfead106ae93b100e468dff1c7a60582619fadf59a8a6aa73578bc00d4edd1f0141a3512d331204db7fbd5950a206b6f097bb5dfe7376a78bca02f7cf455c92b8e3091c52c939a0e0250442e4b3862adb2b3ddeece33c91a7c41a02582309e5304b6e8cbaf6f4f2d5c63b01d1fdd511b48007b291ae16e9a4a631dd98b700671e8c1ac11fb47e5b9a06fc80422ba17dbeb7ddb9225065618fbcc875203eb64aa55ab7392824ed6722d5332001bc8b14e9ca88791ed737e1559110b33f8dcf894b711946dfed5e6107d183381ad775ad300a97dfb92dd4ce8a4854b803e47c925607d8c2af2fa30fb5152a9e08019634c3349c2a08bb6a9a6797193463043e6ceeff9b92dbb5447cbce75716dd86b492ac9f793880270c806edfeef3f100da2c3baf681a1b7b46cb21c5f700c12b03301a55e08a3b52862dc39a16acbf878558295f61718fce4acf759d91add1a60143933e7c775e3310c40d20560401462e8be12fab0900626a646fcb22c2fa023a6f88a07ddebfa4a37caa0324bba9556066341e0de77d902b3c1a61c7b95b963c089634c3349c2a08bb6a9a6797193463043e6ceeff9b92dbb5447cbce75716dd86b492ac9f793880270c806edfeef3f100da2c3baf681a1b7b46cb21c5f700c12b03301a55e08a3b52862dc39a16acbf878558295f61718fce4acf759d91add1a60143933e7c775e3310c40d20560401462e8be12fab0900626a646fcb22c2fa023a42295de452e8a78e359b8289c14200334e9cdd718a1328ceecf1be2d61d2161ca24af7832e1f2df2bf30f5c0e07a580da209f9aaae9c0164f8c85f89bddb2e949e5ed585cc7e3776f3f617b6100c928f1eb6897fba0a8113942e651d9aee1f1401fc79c76454a0c0ef811e564df1b54a6d3167f696afd88f8ad11f3c572a472bb1000104084f8782f14ad0cfde71656b0daf7ec0d3b287da6576919708faed3d17e96f6d927a25a0888bd8c5efdf91f11223e1f1cce55ccf7c9826bb120372e21b2343e438c8a9add4be5d6f33a10e901b280d1a6703ba5f72d3fa0b2fc1197eccc53bd1be",
+              "createdEventId": "0000000130/0000000002",
+              "createdEvent": {
+                "block": {
+                  "blockId": 130,
+                  "datetime": "2026-12-11T08:11:24.001"
+                }
+              },
+              "affirmations": {
+                "nodes": [
+                  {
+                    "party": "Receiver",
+                    "keyIndex": null,
+                    "status": "Affirmed"
+                  }
+                ]
+              },
+              "settlement": {
+                "status": "Pending",
+                "memo": "A9 refused",
+                "legCount": 1
+              }
+            },
+            {
+              "settlementId": "0x7e75ceb66f26fbafc618ede3d64c97912cff6f6fe0fb99c94c0fd39fac22d290",
+              "legId": 0,
+              "encryptedData": "0xa0b66b864be8e2b8214b13d7ea4acbdc8f51d87ac98e4be325a33c03fbd9b19420f3a051d94ce0fb4dd272f02c997fe629be9bbdd0264ce8ced835b42f4f68827b6a52bc3a6666738844064ad1ff00b506ab2ef715201a3a64342f5940e81209006743eb740bff00b33d8b2bb1423c1da86c97fc0e0f67d8389fc473161af497a42d779de0925a1eef8ca832b9ab81b6a6be7dbbcabd01e1d291b92d8d6725e59e53297c00765c78240c187cbaaa34a385d13d33b09c885b2c1e5050c54c6e31832981e2e22611a207b8f021954210af5cd43e6e1244d650365b0205ae0392df220194d47baf978b547fdd823a8915df30c7e0fce51fa13edc61f81f881dfdaea8a39b3c6a837776fb3267b856236680e48a0d500eae586bb595eb9e1be685d6fdba014089fea2e23e9e4d4b7da8ccf3332485197a7a0c764e988f4b0f86646256a4b60656d31ae51d4e42728aca7fa5e7a743eadd13ae47c1cebfc05fb7bfcc6ebe33014334e5346caabb6fd334309a877c37a475e326992f50a177ed4040251f0d5984bf3f15b8906165bcb49c4fe73cb48d8eb513d3dddbd0ad908c97d0a25c29e8bbc300d09f5cbeb083af3779d67081c88c012dcadbdc125ad26cf69860e4f5979001181b26ab7b9e6ac9b92733a912b5b8d30e3d7fb012d4f8a6e47d45de4af2f00badc9f7c60732f9f97cdfad7818142869f34ee0763df000921acfa11adae29f80081c81f64b35f8cbdc985a1c0d946eea94bfd0cc11bfd8af7ded4c81f2c735508239f5eb257705a3f39ca3c8f2ec4c75d00d58ea8b62b345a741411e5c18191f8416afccda1352be0a64aac3d8777e222f1e8f791cdb7192a8408d92a01bbbb9bf01d66d0315b803c7bb5e967cbf68a3a6859cba89b13b3ccd06bf144a1801b504a5b950e5bd276bfbd72b06107a29e8282ed9003560134220496adf9480b61e243ae81c0608fb54ada97d519029972f6e35ab78191ce9850a107e72a500a49fb03aa734ff1d1421d72343ee8198f332c3c9f6ee9cf5b213fa1a99250029d539192d017d8ca7c738f42b17a428d47737205759973be9d0b130c84e2e71964de61a86bd00010408fa71fd3bbaa2e4a46ca21f706b3ad20946549d423252351fec07fc032ba5b43241955ec2b02a19bc961a46dec0e34a5f466e04a04bdcbff1daff76ae997c08a20a4bf7382d7cab8a61323939ee85fca83370f7ead93b993c78da63f486a9fe0c",
+              "createdEventId": "0000000209/0000000002",
+              "createdEvent": {
+                "block": {
+                  "blockId": 209,
+                  "datetime": "2026-12-11T08:19:18.001"
+                }
+              },
+              "affirmations": {
+                "nodes": [
+                  {
+                    "party": "Receiver",
+                    "keyIndex": null,
+                    "status": "Affirmed"
+                  }
+                ]
+              },
+              "settlement": {
+                "status": "Pending",
+                "memo": "zero",
+                "legCount": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "data": {
+        "confidentialLegs": {
+          "totalCount": 102,
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "WyJjcmVhdGVkX2V2ZW50X2lkX2FzYyIsImlkX2FzYyIsWyIwMDAwMDAwMjE4LzAwMDAwMDAwMDIiLCIweGJiMDhiNzQyYTRlMWU1NzhiZmU2YzcyODg3ZmI2YTM5ZTk4MTVhMTViODYxNjA2OTI1NjU4MjhhMjU4MTUwOGMvMCIsIjg0N2RmNjc5LWFkNDgtNGU2Zi04YzE1LWIxNGU3NzIyN2ZlZCJdXQ=="
+          },
+          "nodes": [
+            {
+              "settlementId": "0xbb08b742a4e1e578bfe6c72887fb6a39e9815a15b86160692565828a2581508c",
+              "legId": 0,
+              "encryptedData": "0x4fbfe6cec3863bd44d850ae9857b3527ae7fc311f20df688429e443925b5a816d43d7541bd7a55d76037ffd150b3362348eab8e48efb1e06cba4fde67d06ce8564d375cfd3802982bbb39c084382ea9cdfcc5029b0ceb352deb537c1ed71e39d005d68f63504f5644e5e25e267712368c296f4078e8f71e3f7b23648a3000ffea756e8a9be450c4bc1e19e61b096627dbdc0343825b76b8f222b0c8085f2e6123a8f0db87ca9a213f06d0b3d4004730c6c8d151dd5c29e545639c1d4829d14f4b17c5e5ceb53918cb3348461d838b9d59e91ccba6327ad56f2aa1368f78fecf7a201135c6f57ea6ec4b5bb25a7c60fd609628aaef65ad6c17dac892fc25c92a475a04103d843b32336abab9e252af699adaef97336f1e7ef7bba15acff647b43a930017e9b33c2af5c890eee97f753baa755433a0145c82a2390d94e1d738271895f83d125c456836856ee719720e6580d0eb0e6090933da57e39c660e97524cacc7160106fd48b1895f077d435433285a06fea4eb7b65c3b9038b2d5eff65e544ddbd2db5cb64f03085676d09da44ca7c909b52d1884cc883f95fe02582b87d849f7c9194e786641e474939e5fbbe5ce7b5e29f146e5b220a76f47705963309cd09e19c018214c5f1312ad8b5836b06e469b9603c241875343c3e5f0ada9e5729f4a8ee86de77a8823c8a333c7780b6929b95d3bf62de1addad4c38805e44af85892fc0ac08b7e299ee8e8d3f3f235f7ea36f92a28766b14144aa7a026c81a277f83abc2611f94c50f058dc86c5dfe48e8bb65b84f9d5471e3d6c490e330eab8b45f3d4ff91741f8e01bf81e72877f86a45c43ceb99e0354070e20c4b6f0bdd9803712f2fb901527efa0a6623094b39b00f91dc3784efbdb5f6701ca952fcd93b5da3f07f508702fce53bc012ca4234c9cf32848f5a97f65a81dc1cf7ffcf6c17ec15cef374b85a589db8b6602a650e06b2650204e7c72fcc9cb6f034d3d2c865f140b79a328a2859e5eaee94b30341468bd04a379d43f8aa9cd671f19d4ba64819bb9d01508501f3f88dcb252becf856712c018de408001d1d861f3c9bc38f992b399648f29eb000010408c8e3a9ac76b75244d89640fa97f9b0ffbb8b4dd344b00daa8d51575f4f83c12e611eb405c44fe8ff9ff357bd4428e0949519a86508f0a15cc4ae4911856e0a079d85c202ff8dfd6d868ad22e27eff7e5313bed4ed092dd243d517ea38a933213",
+              "createdEventId": "0000000218/0000000002",
+              "createdEvent": {
+                "block": {
+                  "blockId": 218,
+                  "datetime": "2026-12-11T08:20:12"
+                }
+              },
+              "affirmations": {
+                "nodes": []
+              },
+              "settlement": {
+                "status": "Pending",
+                "memo": "revert B",
+                "legCount": 1
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "_source": "http://localhost:3001/graphql",
+  "_recordedAt": "2026-12-11",
+  "data": {
+    "confidentialSettlement": {
+      "id": "0xfdc74db42cb76d884e09e12c31dd6672bbe4e2f09b014e08ca88ed3990b066ae",
+      "status": "Finalized",
+      "memo": "B2a: settle instantly",
+      "legCount": 1,
+      "legs": {
+        "nodes": [
+          {
+            "settlementId": "0xfdc74db42cb76d884e09e12c31dd6672bbe4e2f09b014e08ca88ed3990b066ae",
+            "legId": 0,
+            "encryptedData": "0xa6ecf7cdd3cf579ad1003ea139d193b2142b5694b354e3f04472b7190bd9852cbe166cbdc52123a9fc52de7cb389cc44de7117fbfdf5d30bc23a1ff22921b38fb096f202533263a16cb8f252eba1e897ecf0018905e1d0e8131276305958360000527ad4d93938fd2eb5a645735a5098b739d441832fd48d305e266ba0308597a5f0cb88225f6d2a1e05394389b11fa3add3f9a4773404ac02c416288068d505310dafcf6fd3826dae1d1ff53618a55cf517019e5e4b306d1af86fd24ac94484a537a35658bd58e8cd08bc6d148e463f88dd2669f66ddb87b0245ff1384dc3c69201a3c87004407c9634283a63681d6465ee8c15681a8222347f4c7692b7377b19b87414420efd58230742db72a13e997b3ab5cfde3add08468e576a1722df17b6030168b0d84af8487ca6c8b412d3a37077d10cda379efb632ebd418849a216558896409ed81b117793b6d1cea1853564d54238bff5509b750fdace571ae7b8f367880158784d062379e768e0638205820b5f999041de27139fee8ee92ae903f859cf0754ec18c0a9e2f40ec38298c4a152882b9a04c5c622be665a64bf67ef2e1f5196df63ca9e53e5defb2779b77972dd02252ed2736519577ec091b02e839cc5161f0116fd2aca2b143809e7fd3ffbc64ceb78dfd68303aa465399ef4059bbbbbd2b04f26f8a9a177c2ebdbfff07e00c6a783fec670bf5a4ed2970b80e87b93d4b4dbc081ac7c5bab71046f8d560477329a9d44499dd8b0111d0d3dbcfedb660c1997eb589ba42a3371125ea0b33ebded9d5b908ee997174b71b388e6c309607f8735689acc08f96d993e759474f65c81036a8ee77de2326dcf6980da5284a349c995ab301296a420c27cd186728686f5da0d9583bb680546cb2c9e3ed054fcab4c4bc1e2d57b0b23581d59b1618cc6fa52b0690a47a10125700a8c247aef5d59085d3a0837f51fae39b946a48e7ac2050800192321b773b4fbe34ecd042438bcc94192f1ff0078c420ee5abc35d22cf044bfb432ba6bdaf0f83463a9c378339389fd95c1901adf9ee074da95caac75539097f3d440a9e90408f1fea28e96931349c3e91bcbe00010408e6577d21c4752bd960e538b4827e616473d17568ae3351c305a77532aad52508062bd9d6dc8c1752d4acc4bdfb2b75c98517e4a6a97889ad87d55e14995597b56d9ebd35023ff7e207d91d57936e8a4bbdc8866e3cae4019e2da9af834e37d32",
+            "createdEventId": "0000007427/0000000002",
+            "createdEvent": {
+              "block": {
+                "blockId": 7427,
+                "datetime": "2026-12-11T20:21:06.001"
+              }
+            },
+            "affirmations": {
+              "nodes": [
+                {
+                  "party": "Receiver",
+                  "keyIndex": null,
+                  "status": "Finalized"
+                },
+                {
+                  "party": "Sender",
+                  "keyIndex": null,
+                  "status": "Finalized"
+                },
+                {
+                  "party": "Mediator",
+                  "keyIndex": 0,
+                  "status": "Affirmed"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

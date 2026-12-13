@@ -1,0 +1,85 @@
+{
+  "_source": "http://localhost:3001/graphql",
+  "_recordedAt": "2026-12-11",
+  "data": {
+    "confidentialAccountStateUpdates": {
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": "WyJpZF9hc2MiLFsiMDAwMDAwMTQ1OSIsImEyOTE5ZjhlLTNhMzYtNGZlNS05NmYxLTY4MGRlZGMwZmI1MSJdXQ=="
+      },
+      "nodes": [
+        {
+          "id": "0000001427",
+          "kind": "SenderAffirmation",
+          "nullifier": "0x3dce48dc073c4a941cbbdeb3dea214baca91640dda631a3b330bb5dd3c63de1a",
+          "amount": null,
+          "leaf": {
+            "leafIndex": "1427",
+            "value": "0x1554ee976068e062fc497f74ee61e191f1906635658ad063e949ec06ba59db33"
+          },
+          "leg": {
+            "settlementId": "0xdae87c464c0f345723c0465e96b84335719b09c507eac3a4442153a531adc5a7",
+            "legId": 0,
+            "encryptedData": "0x8a27e3ee67605a817c21e77bb3e4e07b2e6f2f9eceaf6b07fe7b9b26dd5cb593bdcc64b3968d64b0c96c5bdc1d6416a3bddf0cebc4397f72f7ce83b4c96c1123d88343045d441b6fbbc5d3240869bb749bbd2f46f54da3f571e166782a2a140300f8684b94d4441e0a2291ffb09a729cf513bdf185d1eca6918b4fcf7bce0e7e10869393a75bea980af32fd561dafc7ca1747bc341e2e76979571c564c69c00d263cf2726787111e5c54dbd8100030741ab92face5171fd2470b51fc9af509d2224b1c736328eae8e86c999ffe1a6f07a2e936652abf4da3d86cfdd776e1de401a0170f73feb350b4004e011a6926d67ae0d91d9da53fa3380e719ce32e7933d16b4995c041dba09fa3fba6b9b2b52d3af944530d1c957a5dd6a7743b4762548e189016ac7353e46d3ffd36b75bd55be3ace18bce42b337863fefa1697737fb8b39d3dde06962ac88424b124eb75c0b53e1a0ca721ba32bb3b45a092188b0895211a1101b63983dc84ed1cc89f15d315d8c99871c6be1784cf8f984cbe885f47796006896872f239488a8d66d7f893b19edf0144271175848d9798808df31960a1b01a1987f68b443344c0f89897065412302617c9c27ec1054507ae8efe025fac8dd39c01fa1e5e4b6fe485807f31536fe54b185861d731c466747e7601ac639a50b1eca18e5d2238af34577999afe4d36b2e38d8831b4e7126aa486be51e927ee6ae7d1508ed0e0c9fa7d18010e549945bbfd5d820d9e10ccd11cd5fe6dce005913c0b5a25ccdc604661d546e48c3acf508c1d1be46c79b71174dfc824f8a78b5b6a0bfabc0d69241e40c331b0ddae98b680c77c3ec2a0e2c6d0fbfc2ed35671dbd872548f015f35e60ea9879346a5b9860705ef3a9818a23826edd2199c83ffee31637f0a8f5f866c60d7b32f32558085cfa30e1a3a102f77ca18fcbc3de500b349f0b602ac140254455092fd37c0f0aa687fbf1d638d5db115e0e53480ef906fd4eb789695e5e4514f97cde2ab9a4e946c717903596ab0228fa6b43c352198c72fa92d5b9701fecf470a1151dbc48ca7cd78ebcd0f78f455d06886825f86cd0f9e5e455ee51600010408ad6080d8f2b15eedf5c244630097cfde9bdc170066cc3d406da25a918b67ce32ec49d215499f9c3c43d8004dc0f284165c38423dea6706874963e613ce141190811dc40cd30d6913ec1c04f6194814affb151639797f2afe1e36bc910c14a435",
+            "settlement": {
+              "status": "Finalized",
+              "memo": "revert A"
+            }
+          },
+          "createdEvent": {
+            "block": {
+              "blockId": 8715,
+              "datetime": "2026-12-11T22:29:54"
+            },
+            "extrinsic": {
+              "extrinsicHash": "0xae00688108dad0344fc410ee21cc3b00476d7cb198539f86437bad3420b40b49",
+              "callIdText": "sender_affirmation"
+            }
+          }
+        },
+        {
+          "id": "0000001458",
+          "kind": "AssetMinting",
+          "nullifier": "0x9278f04c505674ff96107c63b7bc15a174ee63301a28af9959f806fcf6a317be",
+          "amount": "2",
+          "leaf": {
+            "leafIndex": "1458",
+            "value": "0x718582ce70a749ee96c0b704103b300029e5d8e7d71f52a39a50105ec0c3419b"
+          },
+          "leg": null,
+          "createdEvent": {
+            "block": {
+              "blockId": 8736,
+              "datetime": "2026-12-11T22:32:00.001"
+            },
+            "extrinsic": {
+              "extrinsicHash": "0xcd02f30f85d764c2b79cece811b135fa47b08981dbbd6682e6cb3761a9631859",
+              "callIdText": "mint_asset"
+            }
+          }
+        },
+        {
+          "id": "0000001459",
+          "kind": "AssetMinting",
+          "nullifier": "0x6d113c8ea20adf0915457f04e0e325567880bcc6bcb0aa49bbd80b585b4d861a",
+          "amount": "7",
+          "leaf": {
+            "leafIndex": "1459",
+            "value": "0x87ad0ab94de28be11926c65b65ec0c400c11fcf181343b353899832b59a5c928"
+          },
+          "leg": null,
+          "createdEvent": {
+            "block": {
+              "blockId": 8737,
+              "datetime": "2026-12-11T22:32:06"
+            },
+            "extrinsic": {
+              "extrinsicHash": "0xb0f00a3a163e726e7e10d1e0170f3ef552f5322eb5e6d2d69e6e7b3c815a3157",
+              "callIdText": "mint_asset"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
