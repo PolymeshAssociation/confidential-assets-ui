@@ -108,7 +108,13 @@ describe('state recovery from the chain alone', () => {
       return;
     }
     const finalized = await readFinalizedBlock(api);
-    const source = chainUpdateSource({ polkadotApi: api, finalized });
+    // No leaf limit: a dev chain that many runs have grown past CHAIN_SOURCE_MAX_LEAVES would
+    // stop at too-many-leaves before reaching the pruned blocks.
+    const source = chainUpdateSource({
+      polkadotApi: api,
+      finalized,
+      maxLeaves: 2n ** 63n,
+    });
     const err = await source
       .lookup(['0x' + '00'.repeat(32)], { afterLeafIndex: 0n })
       .catch((e: unknown) => e);

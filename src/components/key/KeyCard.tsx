@@ -179,8 +179,7 @@ export function KeyCard({
 
         {/* Footer */}
         <Text size="xs" c="dimmed">
-          Created{' '}
-          {formatDateTime(key.createdAt)}
+          Created {formatDateTime(key.createdAt)}
         </Text>
       </Stack>
     </Card>
