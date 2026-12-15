@@ -29,7 +29,7 @@
     "@polkadot/ui-shared": "^3.16.7",
     "@polkadot/util": "13.5.9",
     "@polkadot/util-crypto": "13.5.9",
-    "@polymesh/dart-wasm": "~1.0.0-beta.1",
+    "@polymesh/dart-wasm": "~1.0.0-beta.2",
     "@polymeshassociation/browser-extension-signing-manager": "^2.5.0",
     "@polymeshassociation/polymesh-sdk": "32.0.0-beta.4",
     "@tabler/icons-react": "^3.35.0",

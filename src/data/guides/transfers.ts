@@ -178,7 +178,7 @@ export const transferGuides: Guide[] = [
         title: 'Add the leg details',
         description:
           "For each leg, enter the sender's and receiver's account public keys, the asset and the amount. Amounts are in the asset's units and are converted exactly.",
-        info: 'A leg can have an amount of zero.',
+        info: "A leg can have an amount of zero. Its sender and receiver must be different accounts: the chain doesn't accept a transfer to yourself, and the forms refuse one.",
       },
       {
         title: 'Review & create',
@@ -202,7 +202,7 @@ export const transferGuides: Guide[] = [
         title: 'When it is offered',
         description:
           'The Create transfer, Request transfer and Multi-leg builder forms show a "Settle instantly" card above their buttons when: a wallet account is selected to sign; the account key of every sender and receiver, and of every mediator of each asset, is stored here (auditors need no key); each sender and receiver has a usable saved state for the asset; no account sends or receives the same asset twice in the transfer; each sender\'s balance covers its amount; and no asset is frozen. When you hold every sender and receiver key but something else blocks, the form says why in one line.',
-        info: "A transfer to yourself, or A to B and A to C of the same asset, cannot settle instantly: one transaction can update an account's balance of an asset once. Create the transfer and affirm each leg instead.",
+        info: "A to B and A to C of the same asset cannot settle instantly: one transaction can update an account's balance of an asset once. Create the transfer and affirm each leg instead.",
       },
       {
         title: 'Built for the signing account',

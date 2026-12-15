@@ -1,6 +1,6 @@
 import type { AssetDetails } from '@/types/asset';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildLegInput } from '../legInputs';
+import { buildLegInput, isSelfLeg, SELF_TRANSFER_REFUSED } from '../legInputs';
 
 /** Every library object made, in order, and the next constructor call to fail. */
 const made = vi.hoisted(() => ({
@@ -101,6 +101,21 @@ describe('buildLegInput', () => {
     },
   );
 
+  it('refuses a leg whose sender and receiver are the same account, before reading anything', async () => {
+    const getAssetDetails = vi.fn(async () => details());
+    const owned: { free(): void }[] = [];
+    const self = {
+      ...LEG,
+      // The same key in another case, without its 0x: still the same account.
+      receiver: { accountPublicKey: 'S', encryptionPublicKey: '0xse' },
+    };
+    await expect(buildLegInput(self, getAssetDetails, owned)).rejects.toThrow(
+      SELF_TRANSFER_REFUSED,
+    );
+    expect(getAssetDetails).not.toHaveBeenCalled();
+    expect(made.log).toEqual([]);
+  });
+
   it('checks frozen before the keys', async () => {
     await expect(
       buildLegInput(
@@ -138,5 +153,16 @@ describe('buildLegInput', () => {
     await buildLegInput(LEG, async () => details(), owned);
     expect(owned).toHaveLength(4);
     expect(owned[0]).toBe(earlier);
+  });
+});
+
+describe('isSelfLeg', () => {
+  it('compares the account keys, ignoring case and 0x', () => {
+    expect(isSelfLeg('0xAB', 'ab')).toBe(true);
+    expect(isSelfLeg('0xab', '0xac')).toBe(false);
+  });
+  it('is false while either key is empty', () => {
+    expect(isSelfLeg('', '')).toBe(false);
+    expect(isSelfLeg('0xab', ' ')).toBe(false);
   });
 });

@@ -17,6 +17,10 @@ import { usePolymesh } from '@/hooks/usePolymesh';
 import { useSettlement } from '@/hooks/useSettlement';
 import type { ChainRecord } from '@/services/confidential/chainRecord';
 import { SettlementOutcomeUnknownError } from '@/services/confidential/settlement';
+import {
+  SELF_TRANSFER_REFUSED,
+  isSelfLeg,
+} from '@/services/confidential/settlement/legInputs';
 import { getAccountAssetState } from '@/services/storage/assetStorage';
 import { with0x } from '@/utils/hex';
 import { formatAmount } from '@/utils/tokenAmount';
@@ -151,6 +155,12 @@ export function SingleLegSettlementModal({
       : checkLegAmount(amount, decimals)
     : {};
 
+  // The selected key as the other party too: a transfer to yourself, which the chain refuses.
+  const selfError =
+    selectedKey && isSelfLeg(selectedKey.publicKey, counterpartyAccountKey)
+      ? SELF_TRANSFER_REFUSED
+      : undefined;
+
   // Validate step 1
   const canProceed =
     selectedAssetId &&
@@ -158,6 +168,7 @@ export function SingleLegSettlementModal({
     counterpartyAccountKey.trim() !== '' &&
     counterpartyEncryptionKey.trim() !== '' &&
     !counterpartyError &&
+    !selfError &&
     !isValidatingCounterparty;
 
   const counterpartyKeyHex = with0x(counterpartyAccountKey.trim());
@@ -169,7 +180,8 @@ export function SingleLegSettlementModal({
       selectedKey &&
       selectedAssetId &&
       counterpartyEncryptionKey &&
-      !counterpartyError
+      !counterpartyError &&
+      !selfError
         ? [
             {
               assetId: selectedAssetId,
@@ -192,6 +204,7 @@ export function SingleLegSettlementModal({
       selectedAssetId,
       counterpartyEncryptionKey,
       counterpartyError,
+      selfError,
       amountCheck.value,
       counterpartyKeyHex,
     ],
@@ -429,6 +442,7 @@ export function SingleLegSettlementModal({
                   value={counterpartyAccountKey}
                   onChange={setCounterpartyAccountKey}
                   validation={counterparty}
+                  error={selfError}
                   required
                   description={config.keyDescription}
                   withMyKeyAction={false}

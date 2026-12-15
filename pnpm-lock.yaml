@@ -49,8 +49,8 @@ importers:
         specifier: 13.5.9
         version: 13.5.9(@polkadot/util@13.5.9)
       '@polymesh/dart-wasm':
-        specifier: ~1.0.0-beta.1
-        version: 1.0.0-beta.1
+        specifier: ~1.0.0-beta.2
+        version: 1.0.0-beta.2
       '@polymeshassociation/browser-extension-signing-manager':
         specifier: ^2.5.0
         version: 2.5.0(@polkadot/api@16.5.2)(@polkadot/util-crypto@13.5.9(@polkadot/util@13.5.9))(@polkadot/util@13.5.9)
@@ -772,8 +772,8 @@ packages:
     resolution: {integrity: sha512-NKVgvACTIvKT8CjaQu9d0dERkZsWIZngX/4NVSjc01WHmln4F4y/zyBdYn/Z2V0Zw28cISx+lB4qxRmqTe7gbg==}
     engines: {node: '>=18'}
 
-  '@polymesh/dart-wasm@1.0.0-beta.1':
-    resolution: {integrity: sha512-3eVoKIycZcskB6CoB+awKiwuhFQoCXNxid4n6pWW74nH2gJFODE8SF7C9OIe/QTv/8VWPF7cIbW+jIAZ91LMYA==}
+  '@polymesh/dart-wasm@1.0.0-beta.2':
+    resolution: {integrity: sha512-q/JC8CrD4OZbmhpVZHxZh6YPGTynZUHYuVFWy4YKIxABR+4wpyylpKErajFwwlqjdHOGzWWhUHRGQSn8hoyfEA==}
     engines: {node: '>=22'}
 
   '@polymeshassociation/browser-extension-signing-manager@2.5.0':
@@ -3491,7 +3491,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@polymesh/dart-wasm@1.0.0-beta.1': {}
+  '@polymesh/dart-wasm@1.0.0-beta.2': {}
 
   '@polymeshassociation/browser-extension-signing-manager@2.5.0(@polkadot/api@16.5.2)(@polkadot/util-crypto@13.5.9(@polkadot/util@13.5.9))(@polkadot/util@13.5.9)':
     dependencies:

@@ -5,7 +5,22 @@
  */
 
 import type { AssetDetails } from '@/types/asset';
+import { normalizeHexKey } from '@/utils/hex';
 import { AccountPublicKeys, AssetState } from '@polymesh/dart-wasm';
+
+/**
+ * A transfer to yourself: the chain refuses a leg whose sender and receiver are one account
+ * (Polymesh v8.2.1 rejects its settlement proof as InvalidProof; dart-wasm 1.0.0-beta.1 refused
+ * to build it, beta.2 builds it). Every form checks it, and `buildLegInput` refuses it.
+ */
+export const SELF_TRANSFER_REFUSED =
+  'The sender and receiver can’t be the same account. The chain doesn’t accept a transfer to yourself.';
+
+/** True when both account keys are given and name the same account (case and `0x` ignored). */
+export function isSelfLeg(senderKey: string, receiverKey: string): boolean {
+  if (senderKey.trim() === '' || receiverKey.trim() === '') return false;
+  return normalizeHexKey(senderKey) === normalizeHexKey(receiverKey);
+}
 
 /** A leg as the transfer forms give it: the asset and both parties' public keys (`0x` hex). */
 export interface LegKeysInput {
@@ -31,7 +46,8 @@ export interface LegInput {
  * would refuse to build on the frozen leaf, or the chain would refuse the proof (InvalidProof);
  * stale keys would cost a full proof generation before the chain refuses it.
  *
- * @throws Error when the asset is not found, is frozen, or has no keys on chain
+ * @throws Error for a leg to the sender itself (`SELF_TRANSFER_REFUSED`), before any read; when
+ *   the asset is not found, is frozen, or has no keys on chain
  */
 export async function buildLegInput(
   leg: LegKeysInput,
@@ -41,6 +57,9 @@ export async function buildLegInput(
   ) => Promise<AssetDetails | null>,
   owned: { free(): void }[],
 ): Promise<LegInput> {
+  if (isSelfLeg(leg.sender.accountPublicKey, leg.receiver.accountPublicKey)) {
+    throw new Error(SELF_TRANSFER_REFUSED);
+  }
   const assetDetails = await getAssetDetails(leg.assetId, true);
   if (!assetDetails) {
     throw new Error(`Asset details not found for asset ID: ${leg.assetId}`);

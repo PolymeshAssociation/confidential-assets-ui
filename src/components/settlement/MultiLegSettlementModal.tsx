@@ -10,8 +10,12 @@ import { useSettlement } from '@/hooks/useSettlement';
 import { useSettlementFormReset } from '@/hooks/useSettlementFormReset';
 import type { ChainRecord } from '@/services/confidential/chainRecord';
 import { SettlementOutcomeUnknownError } from '@/services/confidential/settlement';
+import {
+  isSelfLeg,
+  SELF_TRANSFER_REFUSED,
+} from '@/services/confidential/settlement/legInputs';
 import { getErrorMessage } from '@/utils/error';
-import { with0x, without0x } from '@/utils/hex';
+import { with0x } from '@/utils/hex';
 import {
   ActionIcon,
   Alert,
@@ -23,8 +27,8 @@ import {
   Paper,
   Stack,
   Text,
-  TextInput,
   Textarea,
+  TextInput,
 } from '@mantine/core';
 import { useForm } from '@mantine/form';
 import { decodeAddress } from '@polkadot/util-crypto';
@@ -180,34 +184,18 @@ export function MultiLegSettlementModal({
         senderAccountKey: (value, values, path) => {
           if (!value) return 'Sender account key is required';
 
-          // Check if sender and receiver are the same
+          // A transfer to yourself: the chain refuses it.
           const legIndex = parseInt(path.split('.')[1]);
-          const receiverKey = values.legs[legIndex]?.receiverAccountKey;
-          if (receiverKey) {
-            if (
-              without0x(value).toLowerCase() ===
-              without0x(receiverKey).toLowerCase()
-            ) {
-              return 'Sender and receiver cannot be the same account';
-            }
-          }
-          return null;
+          const receiverKey = values.legs[legIndex]?.receiverAccountKey ?? '';
+          return isSelfLeg(value, receiverKey) ? SELF_TRANSFER_REFUSED : null;
         },
         receiverAccountKey: (value, values, path) => {
           if (!value) return 'Receiver account key is required';
 
-          // Check if sender and receiver are the same
+          // A transfer to yourself: the chain refuses it.
           const legIndex = parseInt(path.split('.')[1]);
-          const senderKey = values.legs[legIndex]?.senderAccountKey;
-          if (senderKey) {
-            if (
-              without0x(value).toLowerCase() ===
-              without0x(senderKey).toLowerCase()
-            ) {
-              return 'Sender and receiver cannot be the same account';
-            }
-          }
-          return null;
+          const senderKey = values.legs[legIndex]?.senderAccountKey ?? '';
+          return isSelfLeg(value, senderKey) ? SELF_TRANSFER_REFUSED : null;
         },
       },
     },
