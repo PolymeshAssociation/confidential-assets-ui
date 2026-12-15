@@ -102,9 +102,9 @@ export const NOT_ANSWERABLE =
 export function handedOverRow(
   submitter: string,
   ref: string,
-  time: string,
+  time: string | null,
 ): string {
-  return `Proof handed over. A proof spending this balance was given to ${submitter} for transfer ${ref}. The balance is kept as it is until the chain shows the transfer, or the proof expires (about ${time}).`;
+  return `Proof handed over. A proof spending this balance was given to ${submitter} for transfer ${ref}. The balance is kept as it is until the chain shows the transfer, or the proof expires${time === null ? '' : ` (about ${time})`}.`;
 }
 
 /** Item 19. */
@@ -182,10 +182,32 @@ export function progressText(have: number, total: number | null): string {
   return total === null ? plural(have, 'proof') : `${have} of ${total} proofs`;
 }
 
-/** The local date and time of a chain time in ms ("Dec 13, 2026, 08:14 PM"). */
-export function aboutTime(ms: string | number | bigint | null): string {
-  if (ms === null) return 'an unknown time';
+/** The local date and time of a chain time in ms ("Dec 13, 2026, 08:14 PM"); null if unknown. */
+export function aboutTime(ms: string | number | bigint | null): string | null {
+  if (ms === null) return null;
   return formatDateTime(Number(ms));
+}
+
+/** The title of an expired draft's alert, at the top of the dialog. */
+export const DRAFT_EXPIRED_TITLE = 'This draft has expired';
+
+/**
+ * The draft's deadline: under its summary while open, in an alert at the top once expired. `expiresAtMs` is null when the chain no longer
+ * holds the root its settlement proof was built on: the draft has expired, at a time this
+ * browser cannot tell.
+ */
+export function draftDeadlineLine(
+  expiresAtMs: string | null,
+  now = Date.now(),
+): { expired: boolean; text: string } {
+  const time = aboutTime(expiresAtMs);
+  if (time !== null && Number(expiresAtMs) > now) {
+    return { expired: false, text: `Can be submitted until about ${time}.` };
+  }
+  return {
+    expired: true,
+    text: `${time === null ? '' : `It expired at about ${time}. `}The chain no longer accepts its settlement proof, so it cannot be submitted. To make this transfer, start a new draft.`,
+  };
 }
 
 /** Processing lines. */

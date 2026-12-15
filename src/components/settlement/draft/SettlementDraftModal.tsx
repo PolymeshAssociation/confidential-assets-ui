@@ -59,6 +59,7 @@ import {
   CANNOT_VERIFY,
   DELETE_DRAFT_CONFIRM,
   DRAFT_CREATED,
+  DRAFT_EXPIRED_TITLE,
   DRAFT_HOLDS,
   EACH_KEY_READS,
   MEDIATOR_ACCEPTS,
@@ -77,10 +78,10 @@ import {
   STEP_READING,
   STORAGE_FULL,
   THIRD_PARTY_SUBMITTER,
-  aboutTime,
   addProofReason,
   beforeBuilding,
   buildButton,
+  draftDeadlineLine,
   incomplete,
   otherSubmitter,
   progressText,
@@ -286,7 +287,13 @@ export function SettlementDraftModal({
   if (!record) return null;
   const { draft } = record;
   const status = openedDraft ? draftStatus(openedDraft) : null;
+  const deadline =
+    openedDraft && openedDraft.onChain === 'absent'
+      ? draftDeadlineLine(openedDraft.expiresAtMs)
+      : null;
   const open = status?.label === 'Open';
+  // An expired draft cannot be submitted: no more proofs are taken for it.
+  const expired = status?.label === 'Expired';
   const previous = storedAnswer;
   const createdHere = !!record.mediatorCounts;
   const previousLive =
@@ -464,6 +471,16 @@ export function SettlementDraftModal({
       closeOnEscape={!partBusy && !submit.busy}
     >
       <Stack gap="md" data-testid="settlement-draft-modal">
+        {deadline?.expired && (
+          <Alert
+            color="red"
+            icon={<IconAlertCircle size={16} />}
+            title={DRAFT_EXPIRED_TITLE}
+            data-testid="draft-expired"
+          >
+            <Text size="sm">{deadline.text}</Text>
+          </Alert>
+        )}
         {/* Summary */}
         <Card withBorder p="md">
           <Stack gap="xs">
@@ -488,10 +505,9 @@ export function SettlementDraftModal({
                 Memo (public): {openedDraft.memoText || '(empty)'}
               </Text>
             )}
-            {openedDraft && openedDraft.onChain === 'absent' && (
-              <Text size="sm" c="dimmed">
-                Can be submitted until about{' '}
-                {aboutTime(openedDraft.expiresAtMs)}.
+            {deadline && !deadline.expired && (
+              <Text size="sm" c="dimmed" data-testid="draft-deadline">
+                {deadline.text}
               </Text>
             )}
             {openError && (
@@ -734,7 +750,7 @@ export function SettlementDraftModal({
                     : null,
                 )}
               </Text>
-              {!submit.result && (
+              {!submit.result && !expired && (
                 <DraftFileBox
                   label="Add proofs"
                   accept={['polymesh-confidential-settlement-proofs']}
@@ -755,7 +771,8 @@ export function SettlementDraftModal({
           <DraftSubmitResult result={submit.result} />
         ) : (
           showProofs &&
-          progress && (
+          progress &&
+          !expired && (
             <Card withBorder p="md" data-testid="draft-submit">
               <Stack gap="xs">
                 <Text size="xs" c="dimmed">

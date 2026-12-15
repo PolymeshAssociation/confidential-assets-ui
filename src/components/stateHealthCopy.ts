@@ -30,8 +30,8 @@ export interface HandedOverCopy {
   /** The submitter's wallet name, else its address. */
   submitter: string;
   ref: string;
-  /** "14:05, 13 Dec" style, or "an unknown time". */
-  time: string;
+  /** "14:05, 13 Dec" style; null when unknown. */
+  time: string | null;
 }
 
 /** What the device read from the saved state, for the rows before any chain check. */

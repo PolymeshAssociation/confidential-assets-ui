@@ -138,6 +138,6 @@ export function draftStatus(
   if (opened.onChain !== 'absent')
     return { label: `On chain: ${opened.onChain}`, color: 'blue' };
   if (opened.expiresAtMs === null || Number(opened.expiresAtMs) <= now)
-    return { label: 'Expired', color: 'gray' };
+    return { label: 'Expired', color: 'red' };
   return { label: 'Open', color: 'yellow' };
 }

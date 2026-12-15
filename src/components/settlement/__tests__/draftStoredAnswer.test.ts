@@ -21,6 +21,7 @@ import {
   ANSWER_OUT_OF_DATE,
   ANSWER_WITHDRAWN,
   STEP_CHECKING_ANSWER,
+  THIRD_PARTY_SUBMITTER,
 } from '../draftCopy';
 
 const KEY_A = { publicKey: '0x' + 'aa'.repeat(32), alias: 'A' };
@@ -30,6 +31,8 @@ const seen = vi.hoisted(() => ({
   texts: [] as string[],
   /** The labels of the files offered (`DraftFileActions`). */
   files: [] as string[],
+  /** The labels of the file inputs shown (`DraftFileBox`). */
+  boxes: [] as string[],
 }));
 const status = vi.hoisted(() => ({ label: 'Open' }));
 /** The answer check: resolves with `next`, or waits for the test when `hold`. */
@@ -55,6 +58,7 @@ vi.mock('@mantine/core', () => {
   const Modal = (props: { children?: ReactNode }) => {
     seen.texts = [];
     seen.files = [];
+    seen.boxes = [];
     return box(props);
   };
   const Text = ({ children }: { children?: ReactNode }) => {
@@ -94,7 +98,10 @@ vi.mock('../draft/DraftFileBox', () => ({
     seen.files.push(p.label);
     return null;
   },
-  DraftFileBox: () => null,
+  DraftFileBox: (p: { label: string }) => {
+    seen.boxes.push(p.label);
+    return null;
+  },
 }));
 vi.mock('../draft/DraftProofTable', () => ({ DraftProofTable: () => null }));
 vi.mock('../details/LegParties', () => ({ LegParties: () => null }));
@@ -185,7 +192,7 @@ describe('draft dialog: a stored answer', () => {
     ReturnType<typeof import('@/test/hostlessRoot').createHostlessRoot>
   >;
 
-  const render = async () => {
+  const render = async (record: object = RECORD) => {
     const { createHostlessRoot } = await import('@/test/hostlessRoot');
     const { SettlementDraftModal } = await import(
       '../draft/SettlementDraftModal'
@@ -195,7 +202,7 @@ describe('draft dialog: a stored answer', () => {
       h(SettlementDraftModal, {
         opened: true,
         onClose: () => {},
-        record: RECORD as never,
+        record: record as never,
       }),
     );
     // The answer check ends.
@@ -260,5 +267,25 @@ describe('draft dialog: a stored answer', () => {
     await render();
     expect(check.calls).toBe(0);
     expect(offered()).toBe(false);
+  });
+
+  // Created here (mediator counts known): the proofs card shows.
+  const CREATED = { ...RECORD, mediatorCounts: [0] };
+
+  it('an open draft takes more proofs', async () => {
+    await render(CREATED);
+    expect(seen.boxes).toContain('Add proofs');
+  });
+
+  it('an expired draft takes no more proofs and offers no submit', async () => {
+    status.label = 'Expired';
+    await render(CREATED);
+    expect(seen.boxes).not.toContain('Add proofs');
+    expect(seen.texts).not.toContain(THIRD_PARTY_SUBMITTER);
+  });
+
+  it('an open draft offers the submit card', async () => {
+    await render(CREATED);
+    expect(seen.texts).toContain(THIRD_PARTY_SUBMITTER);
   });
 });

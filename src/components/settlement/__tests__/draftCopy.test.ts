@@ -8,6 +8,7 @@ import {
   addProofReason,
   beforeBuilding,
   buildButton,
+  draftDeadlineLine,
   expiredLine,
   handedOverRow,
   incomplete,
@@ -61,6 +62,9 @@ describe('draft copy', () => {
     expect(handedOverRow('Bob', '0x1234', '14:05')).toBe(
       'Proof handed over. A proof spending this balance was given to Bob for transfer 0x1234. The balance is kept as it is until the chain shows the transfer, or the proof expires (about 14:05).',
     );
+    expect(handedOverRow('Bob', '0x1234', null)).toBe(
+      'Proof handed over. A proof spending this balance was given to Bob for transfer 0x1234. The balance is kept as it is until the chain shows the transfer, or the proof expires.',
+    );
     expect(withdrawConfirm('Bob')).toBe(
       'Withdraw your proof? This browser frees the balance for other transfers. It cannot take the proof back: Bob can still submit it until it expires. If that happens, this state is brought up to date.',
     );
@@ -105,5 +109,27 @@ describe('draft copy wording', () => {
     const strings = stringExports(copy);
     expect(strings.length).toBeGreaterThan(20);
     expectCopyClean(strings, BANNED_PRIVACY_WORDING);
+  });
+
+  describe('draftDeadlineLine', () => {
+    const NOW = 1_000_000;
+    it('an open draft gives its deadline', () => {
+      const line = draftDeadlineLine(String(NOW + 60_000), NOW);
+      expect(line.expired).toBe(false);
+      expect(line.text).toMatch(/^Can be submitted until about .+\.$/);
+    });
+    it('a past deadline says when it expired and that it cannot be submitted', () => {
+      const line = draftDeadlineLine(String(NOW - 60_000), NOW);
+      expect(line.expired).toBe(true);
+      expect(line.text).toMatch(
+        /^It expired at about .+\. The chain no longer accepts its settlement proof, so it cannot be submitted\. To make this transfer, start a new draft\.$/,
+      );
+    });
+    it('a root the chain no longer holds is expired, with no time and no "unknown"', () => {
+      expect(draftDeadlineLine(null, NOW)).toEqual({
+        expired: true,
+        text: 'The chain no longer accepts its settlement proof, so it cannot be submitted. To make this transfer, start a new draft.',
+      });
+    });
   });
 });
