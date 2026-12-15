@@ -60,7 +60,7 @@ export function useTransferScan(): {
 } {
   const { client, lastProcessedHeight, refresh } = useIndexer();
   const { polkadotApi, genesisHash } = usePolymesh();
-  const { selectedKey, executeWithKey } = useConfidentialKey();
+  const { selectedKey, executeWithKey, keepUnlocked } = useConfidentialKey();
   const { recordDiscoveredTransfers } = useSettlement();
   const unlockedAccount = useUnlockedAccount();
 
@@ -157,16 +157,18 @@ export function useTransferScan(): {
 
   const cancel = useCallback(() => flight.cancel(), [flight]);
 
-  // Once per key, by itself, only if the key is already unlocked: no password prompt appears
-  // without a click.
+  // Once per key, by itself, only if the key is kept unlocked: no password prompt appears
+  // without a click. Not inside another action's one-operation unlock: the scan would hold the
+  // keys after that action and lock them under what it shows.
   const owner =
     accountKey && genesisHash ? ownerKey(genesisHash, accountKey) : null;
   useEffect(() => {
-    if (!client || !owner || unlockedAccount !== accountKey) return;
+    if (!client || !owner || unlockedAccount !== accountKey || !keepUnlocked)
+      return;
     if (autoScanned.current === owner) return;
     autoScanned.current = owner;
     void scan();
-  }, [client, owner, accountKey, unlockedAccount, scan]);
+  }, [client, owner, accountKey, unlockedAccount, keepUnlocked, scan]);
 
   const found = useMemo<KnownLeg[]>(
     () =>

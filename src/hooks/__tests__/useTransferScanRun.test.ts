@@ -27,6 +27,8 @@ const worker = async () =>
 const key = vi.hoisted(() => ({
   selected: null as { publicKey: string; alias: string } | null,
   executeWithKey: null as unknown,
+  /** The provider's keep-unlocked state (true once a prompt chose to keep the key unlocked). */
+  keepUnlocked: true,
 }));
 const recorded = vi.hoisted(
   () => [] as { account: string; discovered: unknown[] }[],
@@ -47,6 +49,7 @@ vi.mock('@/hooks/useConfidentialKey', () => ({
   useConfidentialKey: () => ({
     selectedKey: key.selected,
     executeWithKey: key.executeWithKey,
+    keepUnlocked: key.keepUnlocked,
   }),
 }));
 vi.mock('@/hooks/usePolymesh', () => ({ usePolymesh: () => stable.polymesh }));
@@ -135,6 +138,7 @@ describe('useTransferScan', () => {
     w.set(null);
     keep = true;
     key.selected = A;
+    key.keepUnlocked = true;
     key.executeWithKey = fakeExecuteWithKey(w, {
       account: () => key.selected?.publicKey ?? null,
       keepUnlocked: () => keep,
@@ -223,5 +227,17 @@ describe('useTransferScan', () => {
     await act(async () => w.set(null));
     await act(async () => w.set(A.publicKey));
     expect(scans).toHaveLength(1);
+  });
+  it('does not start inside a one-operation unlock: only once the key is kept unlocked', async () => {
+    // Another action unlocked the key for its one operation: a scan started now would hold
+    // the keys after it, and lock them under what that action shows.
+    key.keepUnlocked = false;
+    await render();
+    await act(async () => w.set(A.publicKey));
+    expect(scans).toHaveLength(0);
+
+    key.keepUnlocked = true;
+    await hook.rerender();
+    expect(scans.map((s) => s.account)).toEqual([A.publicKey]);
   });
 });

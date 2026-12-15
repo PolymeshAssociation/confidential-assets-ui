@@ -26,6 +26,8 @@ const worker = async () =>
 const key = vi.hoisted(() => ({
   selected: null as { publicKey: string; alias: string } | null,
   executeWithKey: null as unknown,
+  /** The provider's keep-unlocked state (true once a prompt chose to keep the key unlocked). */
+  keepUnlocked: true,
 }));
 const stable = vi.hoisted(() => ({
   polymesh: { polkadotApi: {}, genesisHash: '0xgen' },
@@ -41,6 +43,7 @@ vi.mock('@/hooks/useConfidentialKey', () => ({
   useConfidentialKey: () => ({
     selectedKey: key.selected,
     executeWithKey: key.executeWithKey,
+    keepUnlocked: key.keepUnlocked,
   }),
 }));
 vi.mock('@/hooks/usePolymesh', () => ({ usePolymesh: () => stable.polymesh }));
@@ -134,6 +137,7 @@ describe('useOversightScan: the decrypted legs', () => {
     w.set(null);
     keep = true;
     key.selected = A;
+    key.keepUnlocked = true;
     key.executeWithKey = fakeExecuteWithKey(w, {
       account: () => key.selected?.publicKey ?? null,
       keepUnlocked: () => keep,
@@ -244,5 +248,15 @@ describe('useOversightScan: the decrypted legs', () => {
       await done;
     });
     expect(amounts()).toEqual(['9000']);
+  });
+  it('starts by itself only for a key kept unlocked, not inside a one-operation unlock', async () => {
+    key.keepUnlocked = false;
+    await render();
+    await act(async () => w.set(A.publicKey));
+    expect(pending).toHaveLength(0);
+
+    key.keepUnlocked = true;
+    await hook!.rerender();
+    expect(pending).toHaveLength(1);
   });
 });

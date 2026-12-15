@@ -71,7 +71,7 @@ export function useOversightScan(): {
 } {
   const { client, status, lastProcessedHeight, refresh } = useIndexer();
   const { polkadotApi, genesisHash } = usePolymesh();
-  const { selectedKey, executeWithKey } = useConfidentialKey();
+  const { selectedKey, executeWithKey, keepUnlocked } = useConfidentialKey();
   const { getBounds } = useKeyHolderBounds();
   const unlockedAccount = useUnlockedAccount();
   const account = selectedKey?.publicKey ?? null;
@@ -263,10 +263,12 @@ export function useOversightScan(): {
     [polkadotApi, update],
   );
 
-  // Once per key and network, by itself, only if the key is already unlocked: no password
+  // Once per key and network, by itself, only if the key is kept unlocked: no password
   // prompt appears without a click.
   useEffect(() => {
     if (!polkadotApi || !account || unlockedAccount !== account) return;
+    // Not inside another action's one-operation unlock (useTransferScan says why).
+    if (!keepUnlocked) return;
     if (status.state === 'checking') return;
     if (autoScanned.current === owner) return;
     if (screen.getSnapshot().walk) return;
@@ -276,6 +278,7 @@ export function useOversightScan(): {
     polkadotApi,
     account,
     unlockedAccount,
+    keepUnlocked,
     owner,
     status.state,
     screen,
