@@ -33,14 +33,14 @@ A frontend application for managing **confidential assets** on the Polymesh bloc
 | **Wallet**           | Polymesh Browser Extension Signing Manager                                              |
 | **GraphQL**          | Plain `fetch` to a polymesh-subquery v20.0.0-alpha.5+ indexer (`src/services/indexer/`) |
 | **Routing**          | React Router v7                                                                         |
-| **Cryptography**     | Rust/WASM DART v1 prover (`@polymesh/dart-wasm` 1.0.0-beta.1)                           |
+| **Cryptography**     | Rust/WASM DART v1 prover (`@polymesh/dart-wasm` 1.0.0-beta.2)                           |
 | **State Management** | React Context API                                                                       |
 
 ---
 
 ## DART WASM Package
 
-The cryptography comes from [`@polymesh/dart-wasm`](https://www.npmjs.com/package/@polymesh/dart-wasm) on npm, on a `~1.0.0-beta.1` range (later 1.0.0 betas are expected; the lockfile pins the exact build). `pnpm install` picks it up; there is nothing else to set up. The bundler build loads itself on import (no `init()` call). Things to know when reading the code:
+The cryptography comes from [`@polymesh/dart-wasm`](https://www.npmjs.com/package/@polymesh/dart-wasm) on npm, on a `~1.0.0-beta.2` range (later 1.0.0 betas are expected; the lockfile pins the exact build). `pnpm install` picks it up; there is nothing else to set up. The bundler build loads itself on import (no `init()` call). Things to know when reading the code:
 
 - Every 64-bit value (balances, amounts, leaf indices) is a `bigint`. Records in localStorage store them as decimal strings.
 - Errors are `DartWasmError` with a stable `code`; the code matches on `code`, never on the message.
@@ -308,11 +308,9 @@ VITE_POLYMESH_NODE_URL=wss://testnet-rpc.polymesh.live
 # polymesh-subquery v20.0.0-alpha.5 or later indexer of the same network; they switch
 # themselves off with an older one (v19 misses confidential data) or none.
 # Local v20 indexer: http://localhost:3001/graphql
-# Testnet/Mainnet: use an endpoint that runs polymesh-subquery v20 or later
-# (check that the URLs below run v20; older indexers will not work with this UI).
-# Testnet: https://testnet-graphql.polymesh.live
-# Mainnet: https://mainnet-graphql.polymesh.network
-VITE_SUBQUERY_URL=https://testnet-graphql.polymesh.live
+# Testnet v20: https://testnet-graphql-v20.polymesh.live
+# Mainnet v20: https://mainnet-graphql-v20.polymesh.network
+VITE_SUBQUERY_URL=https://testnet-graphql-v20.polymesh.live
 
 # Onboarding Service URL (for requesting test DIDs and tokens)
 VITE_ONBOARDING_URL=
